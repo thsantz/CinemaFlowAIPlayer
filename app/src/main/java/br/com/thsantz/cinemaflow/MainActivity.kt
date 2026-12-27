@@ -54,6 +54,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -553,6 +554,32 @@ private fun CinemaPlayer(
                 onError("Não foi possível reproduzir este arquivo: " + error.errorCodeName)
             }
         }
+        val decoderAnalytics = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializationDurationMs: Long
+            ) {
+                val format = player.videoFormat
+                DiagnosticsLogger.record(
+                    "VIDEO_DECODER_INITIALIZED",
+                    "decoder=$decoderName; initMs=$initializationDurationMs; mime=${format?.sampleMimeType}; codecs=${format?.codecs}; size=${format?.width}x${format?.height}; transfer=${format?.colorInfo?.colorTransfer}; colorSpace=${format?.colorInfo?.colorSpace}; colorRange=${format?.colorInfo?.colorRange}"
+                )
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializationDurationMs: Long
+            ) {
+                val format = player.audioFormat
+                DiagnosticsLogger.record(
+                    "AUDIO_DECODER_INITIALIZED",
+                    "decoder=$decoderName; initMs=$initializationDurationMs; mime=${format?.sampleMimeType}; codecs=${format?.codecs}; channels=${format?.channelCount}; sampleRate=${format?.sampleRate}"
+                )
+            }
+        }
+        player.addAnalyticsListener(decoderAnalytics)
         player.addListener(listener)
         DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; motionSupported=$motionSupported; motionEnabled=$motionEnabled; targetFps=$motionTargetFps")
         onDispose {
@@ -560,6 +587,7 @@ private fun CinemaPlayer(
             resumePositionMs = player.currentPosition
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
+            player.removeAnalyticsListener(decoderAnalytics)
             smoothMotion.release()
             player.release()
         }
