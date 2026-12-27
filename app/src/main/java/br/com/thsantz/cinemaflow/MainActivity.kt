@@ -169,7 +169,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 2.4.sp, color = Color.White)
-                    Text("AI CINEMA PLAYER  /  0.8.5", color = cyan, fontSize = 10.sp,
+                    Text("AI CINEMA PLAYER  /  0.8.6", color = cyan, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 }
                 Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
@@ -321,6 +321,8 @@ private fun CinemaPlayer(
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
+    var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var stereoCompatibility by remember(uri) { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -362,6 +364,14 @@ private fun CinemaPlayer(
             brightnessPercent = imageBrightness,
             shadowsPercent = imageShadows
         )
+    }
+
+    LaunchedEffect(stereoCompatibility) {
+        val params = trackSelector.buildUponParameters()
+        if (stereoCompatibility) params.setMaxAudioChannelCount(2)
+        else params.clearMaxAudioChannelCount()
+        trackSelector.parameters = params.build()
+        DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
     }
 
     val playback = remember(uri, trackSelector, motionTargetFps) {
@@ -515,7 +525,7 @@ private fun CinemaPlayer(
                     this.player = player
                     bindSmoothMotion(smoothMotion)
                     useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    resizeMode = aspectMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },
@@ -524,7 +534,7 @@ private fun CinemaPlayer(
                     view.player = player
                     view.bindSmoothMotion(smoothMotion)
                 }
-                view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                view.resizeMode = aspectMode
             },
             onRelease = { view ->
                 view.unbindSmoothMotion()
@@ -678,6 +688,37 @@ private fun CinemaPlayer(
                     ImageAdjustmentSlider("Sombras / nível de preto", imageShadows, signedPercent(imageShadows),
                         -100f..100f) { imageShadows = it }
                     Text("Ajustes aplicados em tempo real pela GPU. Sombras controla a elevação do nível de preto.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(
+                            "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                            "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                            "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        ).forEach { (label, mode) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = aspectMode == mode,
+                                    onClick = { aspectMode = mode },
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(label, color = Color.White, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = stereoCompatibility,
+                            onCheckedChange = { stereoCompatibility = it },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Priorizar faixas estéreo (2.0)", color = Color.White, fontSize = 10.sp)
+                    }
+                    Text("Se o áudio multicanal falhar, ative esta opção e escolha uma faixa estéreo, se existir.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
                     Row(verticalAlignment = Alignment.CenterVertically) {
