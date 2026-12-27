@@ -2,6 +2,9 @@ package br.com.thsantz.cinemaflow
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
+import io.github.ivorisnoob.smoothmotion.core.SmoothMotionLog
+import io.github.ivorisnoob.smoothmotion.core.SmoothMotionLogger
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -38,6 +41,13 @@ object DiagnosticsLogger {
                 previous?.uncaughtException(thread, error)
             }
             initialized = true
+            // Capture the interpolation engine's own GL/decoder/governor logs in the
+            // persistent report as well as logcat; this exposes why frames are not synthesized.
+            SmoothMotionLog.logger = SmoothMotionLogger { priority, tag, message, error ->
+                val logText = if (error == null) message else message + "\\n" + Log.getStackTraceString(error)
+                Log.println(priority, tag, logText)
+                record("MOTION_ENGINE_LOG", "priority=$priority; tag=$tag; $logText")
+            }
             AudioOutputDiagnostics.record(context.applicationContext)
             AudioCodecCompatibility.record()
         }
