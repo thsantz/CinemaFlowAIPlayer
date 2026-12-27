@@ -54,6 +54,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -350,7 +351,8 @@ private fun CinemaPlayer(
     }
 
     val playback = remember(uri, trackSelector, motionTargetFps) {
-        val builtPlayer = ExoPlayer.Builder(context).setTrackSelector(trackSelector).build()
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps)
@@ -439,22 +441,28 @@ private fun CinemaPlayer(
                 val video = player.videoFormat
                 val audio = player.audioFormat
                 val transfer = video?.colorInfo?.colorTransfer
-                val sourceHdr = when (transfer) {
-                    C.COLOR_TRANSFER_ST2084 -> "HDR PQ / ST 2084"
-                    C.COLOR_TRANSFER_HLG -> "HDR HLG"
+                val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
+                val isDolbyVisionP8 = codec.startsWith("dvhe.08") || codec.startsWith("dvh1.08")
+                val sourceHdr = when {
+                    isDolbyVisionP8 && transfer == C.COLOR_TRANSFER_ST2084 -> "Dolby Vision P8 • base HDR10/PQ"
+                    transfer == C.COLOR_TRANSFER_ST2084 -> "HDR10/PQ • ST 2084"
+                    transfer == C.COLOR_TRANSFER_HLG -> "HDR HLG"
+                    isDolbyVisionP8 -> "Dolby Vision Profile 8 • BL compatível"
                     else -> "SDR"
                 }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
                     val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
-                    video.width.toString() + "×" + video.height + fps + " • " + (video.sampleMimeType ?: "vídeo")
+                    val codecLabel = video.codecs ?: video.sampleMimeType ?: "vídeo"
+                    video.width.toString() + "×" + video.height + fps + " • " + codecLabel
                 } else "Vídeo: aguardando formato"
                 val audioText = audio?.let {
                     val channels = if (it.channelCount > 0) " • " + it.channelCount + " canais" else ""
-                    (it.sampleMimeType ?: "áudio") + channels
+                    val audioCodec = if (it.codecs?.contains("ec-3", ignoreCase = true) == true) "E-AC-3 / Atmos se suportado" else (it.sampleMimeType ?: "áudio")
+                    audioCodec + channels
                 } ?: "Áudio: aguardando faixa"
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
-                    " • Conversão SDR→HDR10: ainda não ativada"
+                    "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
             }
             override fun onPlaybackStateChanged(state: Int) {
                 playbackState = state
