@@ -360,7 +360,7 @@ private fun CinemaPlayer(
                     bindSmoothMotion(smoothMotion)
                     useController = true
                     controllerShowTimeoutMs = 3500
-                    controllerAutoShow = true
+                    controllerAutoShow = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
@@ -404,7 +404,7 @@ private fun CinemaPlayer(
                                 color = Color.White, fontSize = 10.sp)
                         }
                         DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f).forEach { speed ->
+                            listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { speed ->
                                 DropdownMenuItem(
                                     text = { Text(String.format(java.util.Locale.US, "%.2fx", speed)) },
                                     onClick = { playbackSpeed = speed; speedMenu = false }
@@ -420,7 +420,7 @@ private fun CinemaPlayer(
                             listOf(48, 60, 90, 120).forEach { fps ->
                                 DropdownMenuItem(
                                     text = { Text("${fps} FPS") },
-                                    onClick = { onMotionTargetFpsChange(fps); fpsMenu = false }
+                                    onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
                                 )
                             }
                         }
