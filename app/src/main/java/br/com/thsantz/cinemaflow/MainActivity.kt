@@ -22,7 +22,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material3.*
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -127,7 +132,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 2.4.sp, color = Color.White)
-                    Text("AI CINEMA PLAYER  /  0.7.0", color = cyan, fontSize = 10.sp,
+                    Text("AI CINEMA PLAYER  /  0.8.0", color = cyan, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 }
                 Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
@@ -265,6 +270,11 @@ private fun CinemaPlayer(
     var speedMenu by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var currentPosition by remember(uri) { mutableLongStateOf(0L) }
+    var totalDuration by remember(uri) { mutableLongStateOf(0L) }
+    var scrubPosition by remember(uri) { mutableFloatStateOf(0f) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var isPlaying by remember(uri) { mutableStateOf(true) }
     var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
     var resumeWhenReady by remember(uri) { mutableStateOf(true) }
 
@@ -304,6 +314,25 @@ private fun CinemaPlayer(
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
     }
+    LaunchedEffect(player) {
+        while (true) {
+            if (!isScrubbing) {
+                currentPosition = player.currentPosition.coerceAtLeast(0L)
+                totalDuration = player.duration.takeIf { it > 0L } ?: 0L
+                scrubPosition = if (totalDuration > 0L) currentPosition.toFloat() / totalDuration else 0f
+            }
+            isPlaying = player.isPlaying
+            delay(350)
+        }
+    }
+
+    LaunchedEffect(controlsVisible, isPlaying, playbackState) {
+        if (controlsVisible && isPlaying) {
+            delay(5000)
+            controlsVisible = false
+        }
+    }
+
     LaunchedEffect(playbackSpeed, player) {
         player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(playbackSpeed))
     }
@@ -389,14 +418,9 @@ private fun CinemaPlayer(
                 PlayerView(viewContext).apply {
                     this.player = player
                     bindSmoothMotion(smoothMotion)
-                    useController = true
-                    controllerShowTimeoutMs = 3500
-                    controllerAutoShow = false
+                    useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                        controlsVisible = visibility == View.VISIBLE
-                    })
                 }
             },
             update = { view ->
@@ -412,6 +436,66 @@ private fun CinemaPlayer(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (controlsVisible) {
+            Row(
+                Modifier.align(Alignment.Center).background(Color(0x99070B14), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(26.dp)
+            ) {
+                IconButton(onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }) {
+                    Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = { if (player.isPlaying) player.pause() else player.play() },
+                    modifier = Modifier.size(58.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))) {
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (isPlaying) "Pausar" else "Reproduzir", tint = Color(0xFF07121C),
+                        modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = { player.seekTo((player.currentPosition + 10_000L).coerceAtMost(totalDuration.takeIf { it > 0 } ?: Long.MAX_VALUE)) }) {
+                    Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF20A101C))))
+                    .padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 18.dp)
+            ) {
+                Slider(
+                    value = scrubPosition.coerceIn(0f, 1f),
+                    onValueChange = {
+                        isScrubbing = true
+                        scrubPosition = it
+                    },
+                    onValueChangeFinished = {
+                        if (totalDuration > 0L) player.seekTo((scrubPosition * totalDuration).toLong())
+                        isScrubbing = false
+                    },
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color(0xFF63E4F2),
+                        inactiveTrackColor = Color(0x665D718C),
+                        activeTickColor = Color.Transparent,
+                        inactiveTickColor = Color.Transparent
+                    )
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatPlaybackTime(if (isScrubbing) (scrubPosition * totalDuration).toLong() else currentPosition),
+                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text(if (totalDuration > 0L) "CINEMAFLOW" else "CARREGANDO…",
+                        color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatPlaybackTime(totalDuration), color = Color(0xFFB7C4D6), fontSize = 12.sp)
+                }
+            }
+            Text("Toque na tela para ocultar os controles",
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
+                color = Color(0x99FFFFFF), fontSize = 9.sp)
+        }
 
         if (controlsVisible) {
             Column(
@@ -510,4 +594,13 @@ private fun EngineRow(title: String, subtitle: String, state: String) {
         Text(state, color = Color(0xFF77D8FF), fontSize = 10.sp,
             fontWeight = FontWeight.Bold)
     }
+}
+
+private fun formatPlaybackTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val seconds = totalSeconds % 60
+    val minutes = (totalSeconds / 60) % 60
+    val hours = totalSeconds / 3600
+    return if (hours > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
 }
