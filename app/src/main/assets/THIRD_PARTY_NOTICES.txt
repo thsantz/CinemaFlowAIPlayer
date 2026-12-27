@@ -5,7 +5,7 @@ Media3 FFmpeg Audio Decoder
 - Java/JNI wrapper: Apache License 2.0; Copyright (c) put.io and Android Open Source Project.
 - Bundled FFmpeg libraries (libavcodec, libavutil, libswresample): GNU Lesser General Public License, version 2.1 or later (LGPL-2.1+).
 - FFmpeg build excludes --enable-gpl, --enable-nonfree and --enable-version3.
-- Supported software audio decoders in this build: AC-3, E-AC-3, DTS, and MP3.
+- Software audio decoders enabled in this build: Vorbis, Opus, FLAC, ALAC, PCM μ-law/A-law, MP3, AMR-NB/WB, AAC, AC-3, E-AC-3, DTS (dca), MLP and TrueHD.
 - Source and rebuild instructions: https://github.com/putdotio/media3-ffmpeg-decoder
 - Corresponding FFmpeg source archive for this version:
   https://repo1.maven.org/maven2/io/put/media3-ffmpeg-decoder/1.11.1+2/media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz
