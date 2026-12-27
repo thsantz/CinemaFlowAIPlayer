@@ -64,19 +64,20 @@ object DiagnosticsLogger {
         if (!initialized) initialize(context)
         val content = if (logFile.exists()) logFile.readLines() else emptyList()
         val relevant = content.asSequence()
+            .filter { it.startsWith("[") }
             .filterNot { line ->
                 line.contains("[PLAYBACK_HEARTBEAT]") ||
                     line.contains("[MOTION_GPU_COUNTERS]") ||
                     line.contains("[MOTION_ENGINE_LOG]") ||
                     line.contains("[MOTION_STATUS]")
             }
-            .takeLast(90)
-            .map { it.replace(Regex("\\s+"), " ").take(280) }
+            .takeLast(60)
+            .map { it.replace(Regex("\\s+"), " ").take(220) }
             .toList()
         buildString {
             appendLine("CINEMAFLOW • DIAGNÓSTICO")
             appendLine("${appVersion(context)} | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
-            appendLine("Eventos recentes: ${relevant.size} (máx. 90; linhas compactadas)")
+            appendLine("Eventos recentes: ${relevant.size} (máx. 60; linhas compactadas)")
             appendLine("---")
             relevant.forEach(::appendLine)
             if (relevant.isEmpty()) appendLine("Sem eventos.")
