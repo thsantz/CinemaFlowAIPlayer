@@ -62,17 +62,24 @@ object DiagnosticsLogger {
 
     fun report(context: Context): String = synchronized(lock) {
         if (!initialized) initialize(context)
-        val content = if (logFile.exists()) logFile.readText() else ""
+        val content = if (logFile.exists()) logFile.readLines() else emptyList()
+        val relevant = content.asSequence()
+            .filterNot { line ->
+                line.contains("[PLAYBACK_HEARTBEAT]") ||
+                    line.contains("[MOTION_GPU_COUNTERS]") ||
+                    line.contains("[MOTION_ENGINE_LOG]") ||
+                    line.contains("[MOTION_STATUS]")
+            }
+            .takeLast(90)
+            .map { it.replace(Regex("\\s+"), " ").take(280) }
+            .toList()
         buildString {
-            appendLine("CINEMAFLOW AI PLAYER — RELATÓRIO DE DIAGNÓSTICO")
-            appendLine("Gerado: ${timestamp()}")
-            appendLine("Versão: ${appVersion(context)}")
-            appendLine("Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL}")
-            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine("O relatório pode conter caminhos locais de arquivos e detalhes técnicos. Revise antes de compartilhar.")
-            appendLine("=".repeat(64))
-            append(content)
-            if (content.isBlank()) appendLine("Nenhum evento registrado.")
+            appendLine("CINEMAFLOW • DIAGNÓSTICO")
+            appendLine("${appVersion(context)} | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
+            appendLine("Eventos recentes: ${relevant.size} (máx. 90; linhas compactadas)")
+            appendLine("---")
+            relevant.forEach(::appendLine)
+            if (relevant.isEmpty()) appendLine("Sem eventos.")
         }
     }
 
