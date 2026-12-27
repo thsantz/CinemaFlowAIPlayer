@@ -29,6 +29,9 @@ internal class ColorGradeEffect : RgbMatrix {
     }
 
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
+        // Keep native HDR/Dolby Vision pixels untouched by this SDR-oriented RGB grade.
+        if (useHdr) return floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+
         val saturation = saturationPercent / 100f
         val contrast = (contrastPercent / 100f) * 0.6f
         val contrastFactor = (1f + contrast) / (1.0001f - contrast)
