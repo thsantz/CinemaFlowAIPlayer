@@ -40,5 +40,7 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.0")
     implementation("com.github.Ivorisnoob.smoothmotion-android:smoothmotion-media3:0.1.0")
     implementation("com.github.Ivorisnoob.smoothmotion-android:smoothmotion-ui:0.1.0")
+    // VLC's native engine provides independent software audio decoders and HD-audio support.
+    implementation("org.videolan.android:libvlc-all:3.7.8")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
