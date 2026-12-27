@@ -1,35 +1,54 @@
 # CinemaFlow AI Player
 
-Android video player project focused on cinematic playback for Snapdragon devices.
+Android video player project focused on cinematic playback and device-aware media processing.
 
-## Current status — 0.2.0
+## Current status — 0.4.0
 
 - [x] Jetpack Compose dark interface
-- [x] Android Storage Access Framework video picker
-- [x] Media3 / ExoPlayer playback pipeline
+- [x] Android Storage Access Framework video picker with persistent read permission
+- [x] Media3 1.11.0 / ExoPlayer playback pipeline
 - [x] Native PlayerView controls and fit-to-screen presentation
-- [x] Playback state and decoder error feedback
-- [ ] Device capability report (HDR, refresh rate, codecs, GPU)
-- [ ] HDR10/HDR10+ passthrough validation
-- [ ] SDR tone-mapping controls (must be labeled as simulated HDR presentation)
-- [ ] Experimental motion interpolation
-- [ ] Image enhancement pipeline and thermal-aware profiles
+- [x] Playback state, decoder error feedback, and stream diagnostics
+- [x] Device capability report: display refresh rate, advertised HDR formats, HEVC and AV1 decoder availability
+- [x] HDR source signal detection (PQ/ST 2084 and HLG), shown separately from display capability
+- [x] Experimental real-time GPU frame interpolation through SmoothMotion (OpenGL ES 3.2)
+- [x] Interpolation switch and live engine status; configured ON by default when the GPU is supported
+- [ ] Per-track audio/subtitle selection UI
+- [ ] HDR10/HDR10+ passthrough validation on physical devices
+- [ ] SDR tone-mapping controls (must be labeled as presentation processing, not native HDR10+)
+- [ ] AI image enhancement pipeline and thermal-aware quality profiles
 
-## Important technical limits
+## Frame interpolation
 
-The app does not claim universal 60 FPS interpolation or real-time HDR10+ creation. HDR10+ passthrough requires compatible source metadata, decoder, Android output path, and display. SDR tone mapping can change presentation but does not turn the source into native HDR10+.
+The current build integrates [smoothmotion-android](https://github.com/Ivorisnoob/smoothmotion-android) with Media3. It estimates motion on the GPU and renders intermediate frames; it is not simple frame duplication or blending.
 
-Motion interpolation and AI enhancement remain experimental until tested on the Galaxy S23 (Snapdragon 8 Gen 2 / Adreno 740) and Redmi Pad Pro (Snapdragon 7s Gen 2 / Adreno 710).
+- Requires OpenGL ES 3.2 and a compatible driver.
+- Uses the screen's supported refresh cadence, with a configured ceiling of 120 FPS.
+- The engine can pause automatically for HDR sources, live streams, thermal pressure, battery saver, or sustained dropped frames.
+- If the GPU is unsupported or the engine cannot keep up, normal video playback remains available.
+- Interpolation increases power use and heat. The in-app status is the authoritative indicator of whether it is actively interpolating or temporarily paused.
+
+**Important:** a successful APK build does not prove interpolation on every phone. Validate on physical hardware with a 24/25/30 FPS SDR clip and check the in-player status and Android logcat tag `SmoothMotion`. The emulator is not a valid GPU interpolation test target.
+
+## HDR and display capability
+
+The app currently detects HDR transfer characteristics signaled by the source and separately reports HDR formats advertised by the display. These checks do not prove end-to-end HDR passthrough. HDR10/HDR10+ output still depends on source metadata, decoder, Android compositor/output path, and the display.
+
+SDR tone mapping may change the displayed image but does not create authentic HDR10 or HDR10+ source metadata.
+
+## Target devices
+
+Development targets include Snapdragon devices with Adreno GPUs, especially the Galaxy S23 (Adreno 740) and Redmi Pad Pro (Adreno 710). Performance and compatibility must be measured on each physical device; GPU family alone does not guarantee support.
 
 ## Build
 
-Requires JDK 17, Android SDK 35, and Gradle 8.11.1 or compatible.
+Requires JDK 17, Android SDK Platform 36, and Gradle 8.11.1 or compatible.
 
 ```bash
-gradle assembleDebug
+./gradlew assembleDebug
 ```
 
-The GitHub Actions workflow builds a debug APK and publishes it as a workflow artifact when the build succeeds.
+The GitHub Actions workflow builds a debug APK and publishes it as the `CinemaFlowAIPlayer-debug` artifact when the build succeeds.
 
 ## Package
 
