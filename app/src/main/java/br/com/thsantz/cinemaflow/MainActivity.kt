@@ -3,6 +3,9 @@ package br.com.thsantz.cinemaflow
 import android.net.Uri
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -60,6 +64,7 @@ private fun CinemaFlowApp() {
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
+    var motionTargetFps by remember { mutableIntStateOf(60) }
     val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -86,6 +91,7 @@ private fun CinemaFlowApp() {
         } else {
             BackHandler { videoUri = null }
             CinemaPlayer(uri = videoUri!!, motionEnabled = motionEnabled, motionSupported = motionSupported,
+                motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
                 onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
                 onError = { errorMessage = it; videoUri = null })
         }
@@ -242,30 +248,65 @@ private fun CinemaPlayer(
     uri: Uri,
     motionEnabled: Boolean,
     motionSupported: Boolean,
+    motionTargetFps: Int,
+    onMotionTargetFpsChange: (Int) -> Unit,
     onMotionEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val activity = context as? ComponentActivity
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
     val deviceProfile = remember(context) { DeviceProfile.read(context) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
-    val playback = remember(uri, trackSelector) {
+    var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
+    var speedMenu by remember { mutableStateOf(false) }
+    var fpsMenu by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(false) }
+    var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
+    var resumeWhenReady by remember(uri) { mutableStateOf(true) }
+
+    // Keep the decoder alive across rotation: the Activity declares orientation config changes.
+    DisposableEffect(activity) {
+        val decor = activity?.window?.decorView
+        val oldFlags = decor?.systemUiVisibility ?: 0
+        decor?.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            )
+        onDispose {
+            decor?.systemUiVisibility = oldFlags
+        }
+    }
+
+    val playback = remember(uri, trackSelector, motionTargetFps) {
         val builtPlayer = ExoPlayer.Builder(context).setTrackSelector(trackSelector).build()
-        val motion = SmoothMotion.install(builtPlayer, context,
-            SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = 120))
+        val motion = SmoothMotion.install(
+            builtPlayer, context,
+            SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps)
+        )
         builtPlayer.setMediaItem(MediaItem.fromUri(uri))
-        builtPlayer.playWhenReady = true
+        if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
+        builtPlayer.playWhenReady = resumeWhenReady
         builtPlayer.prepare()
         builtPlayer to motion
     }
     val player = playback.first
     val smoothMotion = playback.second
     val motionStatus by smoothMotion.status.collectAsState()
+
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
     }
+    LaunchedEffect(playbackSpeed, player) {
+        player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(playbackSpeed))
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             private fun updateStreamInfo() {
@@ -275,7 +316,7 @@ private fun CinemaPlayer(
                 val sourceHdr = when (transfer) {
                     C.COLOR_TRANSFER_ST2084 -> "HDR PQ / ST 2084"
                     C.COLOR_TRANSFER_HLG -> "HDR HLG"
-                    else -> "SDR ou HDR não identificado"
+                    else -> "SDR"
                 }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
                     val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
@@ -285,8 +326,8 @@ private fun CinemaPlayer(
                     val channels = if (it.channelCount > 0) " • " + it.channelCount + " canais" else ""
                     (it.sampleMimeType ?: "áudio") + channels
                 } ?: "Áudio: aguardando faixa"
-                val displayText = "Sinal: " + sourceHdr + "\nTela: " + deviceProfile.hdrFormats
-                streamInfo = videoText + "\n" + audioText + "\n" + displayText
+                streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
+                    " • Tela: " + deviceProfile.hdrFormats
             }
             override fun onPlaybackStateChanged(state: Int) { playbackState = state }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { updateStreamInfo() }
@@ -297,69 +338,112 @@ private fun CinemaPlayer(
         }
         player.addListener(listener)
         onDispose {
+            resumePositionMs = player.currentPosition
+            resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
             smoothMotion.release()
             player.release()
         }
     }
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
-        .navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("VOLTAR") }
-            Spacer(Modifier.weight(1f))
-            Text("CINEMAFLOW", color = Color(0xFF63E4F2), fontSize = 12.sp,
-                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        }
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            AndroidView(
-                factory = { viewContext ->
-                    PlayerView(viewContext).apply {
-                        this.player = player
-                        bindSmoothMotion(smoothMotion)
-                        useController = true
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .pointerInteropFilter { event ->
+                if (event.action == MotionEvent.ACTION_UP) controlsVisible = true
+                false
+            }
+    ) {
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    this.player = player
+                    bindSmoothMotion(smoothMotion)
+                    useController = true
+                    controllerShowTimeoutMs = 3500
+                    controllerAutoShow = true
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                        controlsVisible = visibility == View.VISIBLE
+                    })
+                }
+            },
+            update = { view ->
+                if (view.player !== player) {
+                    view.player = player
+                    view.bindSmoothMotion(smoothMotion)
+                }
+                view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            },
+            onRelease = { view ->
+                view.unbindSmoothMotion()
+                view.player = null
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (controlsVisible) {
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 14.dp)
+                    .background(Color(0xD9101722), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("CINEMAFLOW", color = Color(0xFF63E4F2), fontSize = 10.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                    Spacer(Modifier.width(10.dp))
+                    TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("FECHAR", color = Color.White, fontSize = 10.sp)
                     }
-                },
-                update = { view ->
-                    if (view.player !== player) {
-                        view.player = player
-                        view.bindSmoothMotion(smoothMotion)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        TextButton(onClick = { speedMenu = true }) {
+                            Text("VELOCIDADE  " + String.format(java.util.Locale.US, "%.2fx", playbackSpeed),
+                                color = Color.White, fontSize = 10.sp)
+                        }
+                        DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f).forEach { speed ->
+                                DropdownMenuItem(
+                                    text = { Text(String.format(java.util.Locale.US, "%.2fx", speed)) },
+                                    onClick = { playbackSpeed = speed; speedMenu = false }
+                                )
+                            }
+                        }
                     }
-                },
-                onRelease = { view ->
-                    view.unbindSmoothMotion()
-                    view.player = null
-                },
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-            )
-        }
-        Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Tune, null, tint = Color(0xFF77D8FF))
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("CINEMA CONTROL • SINAL REAL", color = Color.White, fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold)
-                Text(stateLabel(playbackState), color = Color(0xFF9EADC0), fontSize = 11.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("MOTION ENGINE • INTERPOLAÇÃO", color = Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Text("Quadros intermediários por GPU • até 120 FPS",
-                            color = Color(0xFF8DA6C2), fontSize = 9.sp)
+                    Box {
+                        TextButton(onClick = { fpsMenu = true }) {
+                            Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
+                        }
+                        DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
+                            listOf(48, 60, 90, 120).forEach { fps ->
+                                DropdownMenuItem(
+                                    text = { Text("${fps} FPS") },
+                                    onClick = { onMotionTargetFpsChange(fps); fpsMenu = false }
+                                )
+                            }
+                        }
                     }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
                     Switch(checked = motionEnabled, onCheckedChange = onMotionEnabledChange,
                         enabled = motionSupported)
                 }
                 Text(motionStatusLabel(motionStatus),
                     color = if (motionStatus is FrameInterpolationStatus.Active) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
-                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 10.sp, lineHeight = 15.sp)
+                    fontSize = 9.sp, maxLines = 2)
+                Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
             }
+        }
+
+        if (playbackState == Player.STATE_BUFFERING) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(38.dp),
+                color = Color(0xFF63E4F2), strokeWidth = 3.dp
+            )
         }
     }
 }
