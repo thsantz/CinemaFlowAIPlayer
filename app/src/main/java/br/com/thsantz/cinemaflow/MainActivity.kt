@@ -1,6 +1,7 @@
 package br.com.thsantz.cinemaflow
 
 import android.net.Uri
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,6 +32,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
@@ -45,10 +47,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun CinemaFlowApp() {
+    val context = LocalContext.current
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             videoUri = uri
             errorMessage = null
         }
@@ -137,10 +145,11 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
 
 @Composable
 private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val trackSelector = remember(context) { DefaultTrackSelector(context) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
-    val player = remember(uri) {
-        ExoPlayer.Builder(context).build().apply {
+    val player = remember(uri, trackSelector) {
+        ExoPlayer.Builder(context).setTrackSelector(trackSelector).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
             playWhenReady = true
             prepare()
