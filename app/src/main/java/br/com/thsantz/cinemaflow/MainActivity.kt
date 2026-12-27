@@ -240,8 +240,16 @@ private fun CinemaPlayer(
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
                 },
-                update = { it.player = player },
-                onRelease = { it.unbindSmoothMotion() },
+                update = { view ->
+                    if (view.player !== player) {
+                        view.player = player
+                        view.bindSmoothMotion(smoothMotion)
+                    }
+                },
+                onRelease = { view ->
+                    view.unbindSmoothMotion()
+                    view.player = null
+                },
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             )
         }
