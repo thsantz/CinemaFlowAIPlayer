@@ -1,31 +1,36 @@
 # CinemaFlow AI Player
 
-Android player focused on high-fidelity playback and adaptive real-time enhancement.
+Android video player project focused on cinematic playback for Snapdragon devices.
 
-## Targets
-- Samsung Galaxy S23 — Snapdragon 8 Gen 2 / Adreno 740
-- Redmi Pad Pro — Snapdragon 7s Gen 2 / Adreno 710
-- Quality-first profile with per-device thermal and memory budgets
+## Current status — 0.2.0
 
-## Architecture
-- Playback: Media3 / MediaCodec, A/V synchronization, frame-rate negotiation
-- Device: codec, HDR display, GPU, refresh-rate and thermal capability detection
-- Motion: frame interpolation research module; disabled until a validated real-time pipeline exists
-- HDR: HDR10/HDR10+ passthrough detection, SDR tone mapping and HDR output capability checks
-- Image: optional denoise, sharpening and grain-preserving enhancement
-- AI: model registry, hardware delegates and runtime budget controller
-- Library: Storage Access Framework, metadata and playback history
-- UI: Jetpack Compose
+- [x] Jetpack Compose dark interface
+- [x] Android Storage Access Framework video picker
+- [x] Media3 / ExoPlayer playback pipeline
+- [x] Native PlayerView controls and fit-to-screen presentation
+- [x] Playback state and decoder error feedback
+- [ ] Device capability report (HDR, refresh rate, codecs, GPU)
+- [ ] HDR10/HDR10+ passthrough validation
+- [ ] SDR tone-mapping controls (must be labeled as simulated HDR presentation)
+- [ ] Experimental motion interpolation
+- [ ] Image enhancement pipeline and thermal-aware profiles
 
-## Engineering guarantees
-1. Never label SDR-to-HDR tone mapping as native HDR10+.
-2. Preserve original HDR10/HDR10+ metadata and use passthrough when the decoder/display path supports it.
-3. Frame interpolation is an enhancement, not a guaranteed 60 fps conversion.
-4. Do not promise 60 fps when source cadence, decoder, display refresh rate or processing budget cannot sustain it.
-5. Prefer hardware decoding and GPU processing; fall back gracefully when unsupported.
+## Important technical limits
 
-## Current status
-Initial Android/Compose scaffold. Not yet a finished player; no APK build or physical-device validation has been completed.
+The app does not claim universal 60 FPS interpolation or real-time HDR10+ creation. HDR10+ passthrough requires compatible source metadata, decoder, Android output path, and display. SDR tone mapping can change presentation but does not turn the source into native HDR10+.
+
+Motion interpolation and AI enhancement remain experimental until tested on the Galaxy S23 (Snapdragon 8 Gen 2 / Adreno 740) and Redmi Pad Pro (Snapdragon 7s Gen 2 / Adreno 710).
 
 ## Build
-Open in Android Studio with JDK 17 and allow Gradle sync. Generate a Gradle wrapper with Android Studio or `gradle wrapper`.
+
+Requires JDK 17, Android SDK 35, and Gradle 8.11.1 or compatible.
+
+```bash
+gradle assembleDebug
+```
+
+The GitHub Actions workflow builds a debug APK and publishes it as a workflow artifact when the build succeeds.
+
+## Package
+
+`br.com.thsantz.cinemaflow`
