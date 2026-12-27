@@ -40,7 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -322,6 +323,7 @@ private fun CinemaPlayer(
     var speedMenu by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var settingsVisible by remember { mutableStateOf(false) }
     var currentPosition by remember(uri) { mutableLongStateOf(0L) }
     var totalDuration by remember(uri) { mutableLongStateOf(0L) }
     var scrubPosition by remember(uri) { mutableFloatStateOf(0f) }
@@ -389,10 +391,11 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(controlsVisible, isPlaying, playbackState) {
+    LaunchedEffect(controlsVisible, settingsVisible, isPlaying, playbackState) {
         if (controlsVisible && isPlaying) {
             delay(5000)
             controlsVisible = false
+            settingsVisible = false
         }
     }
 
@@ -482,13 +485,7 @@ private fun CinemaPlayer(
         }
     }
 
-    Box(
-        Modifier.fillMaxSize().background(Color.Black)
-            .pointerInteropFilter { event ->
-                if (event.action == MotionEvent.ACTION_UP) controlsVisible = true
-                false
-            }
-    ) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
@@ -511,6 +508,16 @@ private fun CinemaPlayer(
                 view.player = null
             },
             modifier = Modifier.fillMaxSize()
+        )
+
+        // Captura toques sobre a superfície nativa do vídeo. Os controles Compose ficam acima desta camada.
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                detectTapGestures {
+                    controlsVisible = !controlsVisible
+                    if (!controlsVisible) settingsVisible = false
+                }
+            }
         )
 
         if (controlsVisible) {
@@ -576,6 +583,7 @@ private fun CinemaPlayer(
         if (controlsVisible) {
             Column(
                 Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 14.dp)
+                    .widthIn(max = 330.dp)
                     .background(Color(0xD9101722), RoundedCornerShape(18.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -583,62 +591,69 @@ private fun CinemaPlayer(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("CINEMAFLOW", color = Color(0xFF63E4F2), fontSize = 10.sp,
                         fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
-                    Spacer(Modifier.width(10.dp))
-                    TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { settingsVisible = !settingsVisible },
+                        modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Tune, "Configurações de reprodução", tint = Color.White)
+                    }
+                    TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
                         Text("FECHAR", color = Color.White, fontSize = 10.sp)
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        TextButton(onClick = { speedMenu = true }) {
-                            Text("VELOCIDADE  " + String.format(java.util.Locale.US, "%.2fx", playbackSpeed),
-                                color = Color.White, fontSize = 10.sp)
+                if (settingsVisible) {
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            TextButton(onClick = { speedMenu = true }) {
+                                Text("VELOCIDADE  " + String.format(java.util.Locale.US, "%.2fx", playbackSpeed),
+                                    color = Color.White, fontSize = 10.sp)
+                            }
+                            DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { speed ->
+                                    DropdownMenuItem(
+                                        text = { Text(String.format(java.util.Locale.US, "%.2fx", speed)) },
+                                        onClick = { playbackSpeed = speed; speedMenu = false }
+                                    )
+                                }
+                            }
                         }
-                        DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                            listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { speed ->
-                                DropdownMenuItem(
-                                    text = { Text(String.format(java.util.Locale.US, "%.2fx", speed)) },
-                                    onClick = { playbackSpeed = speed; speedMenu = false }
-                                )
+                        Box {
+                            TextButton(onClick = { fpsMenu = true }) {
+                                Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
+                            }
+                            DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
+                                listOf(48, 60, 90, 120).forEach { fps ->
+                                    DropdownMenuItem(
+                                        text = { Text("${fps} FPS") },
+                                        onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
+                                    )
+                                }
                             }
                         }
                     }
-                    Box {
-                        TextButton(onClick = { fpsMenu = true }) {
-                            Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
+                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                            Text("ÁUDIO", color = Color.White, fontSize = 9.sp)
                         }
-                        DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                            listOf(48, 60, 90, 120).forEach { fps ->
-                                DropdownMenuItem(
-                                    text = { Text("${fps} FPS") },
-                                    onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
-                                )
-                            }
+                        TextButton(onClick = {
+                            TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
+                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                            Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
                         }
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
-                    }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                        Text("ÁUDIO", color = Color.White, fontSize = 9.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = motionEnabled, onCheckedChange = onMotionEnabledChange,
+                            enabled = motionSupported)
                     }
-                    TextButton(onClick = {
-                        TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
-                    }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                        Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
-                    }
+                    Text(motionStatusLabel(motionStatus),
+                        color = if (motionStatus is FrameInterpolationStatus.Active) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
+                        fontSize = 9.sp, maxLines = 2)
+                    Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    Switch(checked = motionEnabled, onCheckedChange = onMotionEnabledChange,
-                        enabled = motionSupported)
-                }
-                Text(motionStatusLabel(motionStatus),
-                    color = if (motionStatus is FrameInterpolationStatus.Active) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
-                    fontSize = 9.sp, maxLines = 2)
-                Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
             }
         }
 
