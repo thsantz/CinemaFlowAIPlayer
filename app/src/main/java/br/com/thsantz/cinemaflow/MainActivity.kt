@@ -45,8 +45,6 @@ import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.effect.Brightness
-import androidx.media3.effect.Contrast
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -267,7 +265,6 @@ private fun CinemaPlayer(
     var speedMenu by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
-    var sdrBoostEnabled by remember(uri) { mutableStateOf(false) }
     var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
     var resumeWhenReady by remember(uri) { mutableStateOf(true) }
 
@@ -294,7 +291,6 @@ private fun CinemaPlayer(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps)
         )
-        builtPlayer.setVideoEffects(emptyList())
         builtPlayer.setMediaItem(MediaItem.fromUri(uri))
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
         builtPlayer.playWhenReady = resumeWhenReady
@@ -308,12 +304,6 @@ private fun CinemaPlayer(
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
     }
-    LaunchedEffect(sdrBoostEnabled, player) {
-        // GPU real-time SDR enhancement only. This does not change the output signal to HDR10/PQ.
-        val effects = if (sdrBoostEnabled) listOf(Brightness(0.035f), Contrast(0.12f)) else emptyList()
-        player.setVideoEffects(effects)
-    }
-
     LaunchedEffect(playbackSpeed, player) {
         player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(playbackSpeed))
     }
