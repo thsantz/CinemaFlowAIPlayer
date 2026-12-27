@@ -402,6 +402,30 @@ private fun CinemaPlayer(
             DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}; motion=${motionStatusLabel(motionStatus)}")
         }
     }
+    // Audio formats may arrive after the initial tracks callback; log changes as the decoder settles.
+    LaunchedEffect(player) {
+        var lastAudioSignature = ""
+        while (true) {
+            val audio = player.audioFormat
+            val candidates = player.currentTracks.groups
+                .filter { it.type == C.TRACK_TYPE_AUDIO }
+                .flatMap { group ->
+                    (0 until group.length).map { index ->
+                        val format = group.getTrackFormat(index)
+                        "selected=${group.isTrackSelected(index)},supported=${group.isTrackSupported(index)}," +
+                            "lang=${format.language ?: "und"},mime=${format.sampleMimeType ?: "?"}," +
+                            "codecs=${format.codecs ?: "?"},channels=${format.channelCount}," +
+                            "sampleRate=${format.sampleRate},bitrate=${format.bitrate}"
+                    }
+                }
+            val signature = "active=${audio?.sampleMimeType}/${audio?.codecs}/${audio?.channelCount}ch/${audio?.sampleRate}Hz; candidates=${candidates.joinToString(" || ")}"
+            if (signature != lastAudioSignature) {
+                DiagnosticsLogger.record("AUDIO_TRACK_STATE", signature)
+                lastAudioSignature = signature
+            }
+            delay(1_000)
+        }
+    }
 
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
@@ -482,9 +506,14 @@ private fun CinemaPlayer(
                 } else "Vídeo: aguardando formato"
                 val audioText = audio?.let {
                     val channels = if (it.channelCount > 0) " • " + it.channelCount + " canais" else ""
-                    val audioCodec = if (it.codecs?.contains("ec-3", ignoreCase = true) == true) "E-AC-3 / Atmos se suportado" else (it.sampleMimeType ?: "áudio")
-                    audioCodec + channels
-                } ?: "Áudio: aguardando faixa"
+                    val rate = if (it.sampleRate > 0) " • " + it.sampleRate + " Hz" else ""
+                    val audioCodec = when {
+                        it.codecs?.contains("ec-3", ignoreCase = true) == true -> "E-AC-3 (Atmos depende do decoder)"
+                        it.codecs?.contains("ac-3", ignoreCase = true) == true -> "AC-3"
+                        else -> it.sampleMimeType ?: it.codecs ?: "áudio"
+                    }
+                    audioCodec + channels + rate
+                } ?: "Áudio: faixa ainda não selecionada"
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
