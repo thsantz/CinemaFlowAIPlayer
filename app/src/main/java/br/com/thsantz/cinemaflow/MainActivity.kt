@@ -45,6 +45,8 @@ import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -127,7 +129,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 2.4.sp, color = Color.White)
-                    Text("AI CINEMA PLAYER  /  0.5.0", color = cyan, fontSize = 10.sp,
+                    Text("AI CINEMA PLAYER  /  0.7.0", color = cyan, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 }
                 Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
@@ -265,6 +267,7 @@ private fun CinemaPlayer(
     var speedMenu by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var sdrBoostEnabled by remember(uri) { mutableStateOf(false) }
     var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
     var resumeWhenReady by remember(uri) { mutableStateOf(true) }
 
@@ -291,6 +294,7 @@ private fun CinemaPlayer(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps)
         )
+        builtPlayer.setVideoEffects(emptyList())
         builtPlayer.setMediaItem(MediaItem.fromUri(uri))
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
         builtPlayer.playWhenReady = resumeWhenReady
@@ -304,6 +308,12 @@ private fun CinemaPlayer(
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
     }
+    LaunchedEffect(sdrBoostEnabled, player) {
+        // GPU real-time SDR enhancement only. This does not change the output signal to HDR10/PQ.
+        val effects = if (sdrBoostEnabled) listOf(Brightness(0.035f), Contrast(0.12f)) else emptyList()
+        player.setVideoEffects(effects)
+    }
+
     LaunchedEffect(playbackSpeed, player) {
         player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(playbackSpeed))
     }
