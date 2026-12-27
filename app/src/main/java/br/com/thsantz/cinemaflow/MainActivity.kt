@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material3.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
 private fun CinemaFlowApp() {
     val context = LocalContext.current
     var videoUri by remember { mutableStateOf<Uri?>(null) }
+    val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
     var motionTargetFps by remember { mutableIntStateOf(60) }
@@ -103,8 +105,21 @@ private fun CinemaFlowApp() {
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            videoUri = uri
             errorMessage = null
+            scope.launch {
+                try {
+                    if (DvdIsoSupport.isIso(context, uri)) {
+                        errorMessage = "Preparando DVD ISO… lendo VIDEO_TS e montando o título principal."
+                        videoUri = DvdIsoSupport.prepareMainTitle(context, uri)
+                        errorMessage = null
+                    } else {
+                        videoUri = uri
+                    }
+                } catch (t: Throwable) {
+                    videoUri = null
+                    errorMessage = "Falha ao abrir DVD ISO: ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
         }
     }
     MaterialTheme(colorScheme = darkColorScheme(
@@ -114,7 +129,7 @@ private fun CinemaFlowApp() {
     )) {
         if (videoUri == null) {
             HomeScreen(
-                onOpen = { picker.launch(arrayOf("video/*")) },
+                onOpen = { picker.launch(arrayOf("*/*")) },
                 errorMessage = errorMessage,
                 motionSupported = motionSupported,
                 onCopyDiagnostics = {
@@ -281,7 +296,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 }
             }
             if (errorMessage != null) {
-                Text(errorMessage, color = Color(0xFFFF8F9A), fontSize = 12.sp)
+                Text(errorMessage, color = if (errorMessage.startsWith("Preparando")) Color(0xFFFFC36B) else Color(0xFFFF8F9A), fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 Text("FEITO PARA VER MAIS. SENTIR CADA CENA.", color = Color(0xFF71839E),
