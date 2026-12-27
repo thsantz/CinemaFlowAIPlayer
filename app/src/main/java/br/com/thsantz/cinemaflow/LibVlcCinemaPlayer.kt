@@ -28,7 +28,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 @Composable
 internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
-    var engine by remember(uri) { mutableStateOf<LibVlcPlaybackEngine?>(null) }
+    val engine = remember(uri) { LibVlcPlaybackEngine(context) }
     var playing by remember(uri) { mutableStateOf(false) }
     var position by remember(uri) { mutableLongStateOf(0L) }
     var duration by remember(uri) { mutableLongStateOf(0L) }
@@ -39,25 +39,15 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
     var rate by remember(uri) { mutableFloatStateOf(1f) }
     var controls by remember { mutableStateOf(true) }
 
-    DisposableEffect(uri) {
-        val playback = runCatching {
-            LibVlcPlaybackEngine(context) { event ->
-                DiagnosticsLogger.record("LIBVLC_EVENT", "event=$event; uri=$uri")
-            }
-        }.getOrElse {
-            onError("Não foi possível inicializar o LibVLC: ${it.message}")
-            return@DisposableEffect onDispose { }
-        }
-        engine = playback
+    DisposableEffect(engine) {
         onDispose {
             DiagnosticsLogger.record("LIBVLC_RELEASE", "uri=$uri")
-            playback.release()
-            engine = null
+            engine.release()
         }
     }
 
     LaunchedEffect(engine, uri) {
-        val current = engine ?: return@LaunchedEffect
+        val current = engine
         runCatching {
             current.play(uri)
             DiagnosticsLogger.record("LIBVLC_PLAY", "uri=$uri; audioPassthrough=false; softwareAudioPreferred=true")
@@ -78,9 +68,9 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { viewContext ->
-                VLCVideoLayout(viewContext).also { layout -> engine?.attach(layout) }
+                VLCVideoLayout(viewContext).also { layout -> engine.attach(layout) }
             },
-            update = { layout -> if (layout.isAttachedToWindow) Unit else engine?.attach(layout) },
+            update = { layout -> if (!layout.isAttachedToWindow) Unit else Unit },
             modifier = Modifier.fillMaxSize()
         )
         if (controls) {
