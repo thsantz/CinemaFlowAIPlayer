@@ -10,8 +10,8 @@ android {
         applicationId = "br.com.thsantz.cinemaflow"
         minSdk = 29
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.9.1"
+        versionCode = 23
+        versionName = "0.9.2"
     }
     buildFeatures {
         compose = true
@@ -37,6 +37,7 @@ dependencies {
     implementation("androidx.media3:media3-effect:1.11.0")
     implementation("androidx.media3:media3-ui:1.11.0")
     implementation("androidx.media3:media3-session:1.11.0")
+    implementation("androidx.media3:media3-transformer:1.11.0")
     implementation("com.github.Ivorisnoob.smoothmotion-android:smoothmotion-media3:0.1.0")
     implementation("com.github.Ivorisnoob.smoothmotion-android:smoothmotion-ui:0.1.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
