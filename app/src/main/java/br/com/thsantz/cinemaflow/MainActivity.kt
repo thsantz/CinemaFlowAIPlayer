@@ -58,6 +58,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.effect.Presentation
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
@@ -337,6 +338,9 @@ private fun CinemaPlayer(
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
+    val isDvdIsoPlayback = remember(uri) { uri.scheme == "file" && uri.lastPathSegment?.startsWith("cinemaflow_dvd_") == true }
+    var dvdUpscaleHeight by remember(uri) { mutableIntStateOf(if (isDvdIsoPlayback) 720 else 0) }
+    var dvdUpscaleMenu by remember { mutableStateOf(false) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var stereoCompatibility by remember(uri) { mutableStateOf(false) }
@@ -391,7 +395,7 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
     }
 
-    val playback = remember(uri, trackSelector) {
+    val playback = remember(uri, trackSelector, dvdUpscaleHeight) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -404,7 +408,10 @@ private fun CinemaPlayer(
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
-            otherEffects = listOf(colorGradeEffect)
+            otherEffects = buildList {
+                add(colorGradeEffect)
+                if (isDvdIsoPlayback && dvdUpscaleHeight > 0) add(Presentation.createForHeight(dvdUpscaleHeight))
+            }
         )
         builtPlayer.setMediaItem(MediaItem.fromUri(uri))
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
@@ -837,6 +844,30 @@ private fun CinemaPlayer(
                     Text("Ajustes aplicados em tempo real pela GPU. Sombras controla a elevação do nível de preto.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
+                    if (isDvdIsoPlayback) {
+                        HorizontalDivider(color = Color(0x334D647E))
+                        Text("UPSCALE DO DVD • GPU", color = Color(0xFFFFC36B),
+                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Box {
+                            TextButton(onClick = { dvdUpscaleMenu = true }) {
+                                Text(if (dvdUpscaleHeight == 0) "RESOLUÇÃO ORIGINAL" else "${dvdUpscaleHeight}P • ESCALONAMENTO GPU",
+                                    color = Color.White, fontSize = 10.sp)
+                            }
+                            DropdownMenu(expanded = dvdUpscaleMenu, onDismissRequest = { dvdUpscaleMenu = false }) {
+                                listOf(0 to "Original (480p)", 720 to "Upscale 720p", 1080 to "Upscale 1080p").forEach { (height, label) ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        resumePositionMs = player.currentPosition
+                                        resumeWhenReady = player.playWhenReady
+                                        dvdUpscaleHeight = height
+                                        dvdUpscaleMenu = false
+                                        DiagnosticsLogger.record("DVD_UPSCALE", "height=$height; method=Media3 Presentation GPU")
+                                    })
+                                }
+                            }
+                        }
+                        Text("Escalonamento por GPU para 720p/1080p; não é super-resolução por IA nem recupera detalhes ausentes do DVD.",
+                            color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    }
                     Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
