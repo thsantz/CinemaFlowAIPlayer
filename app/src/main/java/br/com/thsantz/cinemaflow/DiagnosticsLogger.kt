@@ -38,6 +38,7 @@ object DiagnosticsLogger {
                 previous?.uncaughtException(thread, error)
             }
             initialized = true
+            AudioOutputDiagnostics.record(context.applicationContext)
         }
     }
 
