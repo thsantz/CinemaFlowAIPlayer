@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -71,6 +72,8 @@ private fun CinemaFlowApp() {
 
 @Composable
 private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
+    val context = LocalContext.current
+    val profile = remember { DeviceProfile.read(context) }
     val bg = Color(0xFF080D16)
     Box(Modifier.fillMaxSize().background(
         Brush.verticalGradient(listOf(Color(0xFF172A43), bg, Color(0xFF080D16)))
@@ -102,6 +105,18 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
                     EngineRow("Motion Engine", "Interpolação até 60 FPS", "EM PESQUISA")
                     EngineRow("HDR Engine", "HDR passthrough / tone mapping", "PRÓXIMO")
                     EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "PRÓXIMO")
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC142338)),
+                shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("APARELHO DETECTADO", color = Color(0xFF77D8FF), fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Text(profile.deviceName, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Tela: ${profile.refreshRate} • ${profile.hdrFormats}",
+                        color = Color(0xFFB7C4D6), fontSize = 11.sp)
+                    Text("HEVC: ${if (profile.hevcDecoder) "sim" else "não anunciado"}  •  AV1: ${if (profile.av1Decoder) "sim" else "não anunciado"}",
+                        color = Color(0xFF9EADC0), fontSize = 11.sp)
                 }
             }
             if (errorMessage != null) {
