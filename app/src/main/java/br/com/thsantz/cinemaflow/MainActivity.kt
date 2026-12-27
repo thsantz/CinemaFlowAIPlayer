@@ -61,6 +61,8 @@ import androidx.media3.ui.TrackSelectionDialogBuilder
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticsLogger.initialize(this)
+        DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
         // Request HDR window color mode only when the physical display advertises HDR10.
@@ -72,6 +74,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent { CinemaFlowApp() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DiagnosticsLogger.record("APP_LIFECYCLE", "MainActivity resumed")
+    }
+
+    override fun onPause() {
+        DiagnosticsLogger.record("APP_LIFECYCLE", "MainActivity paused")
+        super.onPause()
     }
 }
 
@@ -103,7 +115,19 @@ private fun CinemaFlowApp() {
             HomeScreen(
                 onOpen = { picker.launch(arrayOf("video/*")) },
                 errorMessage = errorMessage,
-                motionSupported = motionSupported
+                motionSupported = motionSupported,
+                onCopyDiagnostics = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("CinemaFlow diagnostics", DiagnosticsLogger.report(context)))
+                },
+                onShareDiagnostics = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "CinemaFlow — relatório de diagnóstico")
+                        putExtra(Intent.EXTRA_TEXT, DiagnosticsLogger.report(context))
+                    }
+                    context.startActivity(Intent.createChooser(send, "Enviar relatório CinemaFlow"))
+                }
             )
         } else {
             BackHandler { videoUri = null }
@@ -116,7 +140,7 @@ private fun CinemaFlowApp() {
 }
 
 @Composable
-private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupported: Boolean) {
+private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupported: Boolean, onCopyDiagnostics: () -> Unit, onShareDiagnostics: () -> Unit) {
     val context = LocalContext.current
     val profile = remember { DeviceProfile.read(context) }
     val cyan = Color(0xFF63E4F2)
@@ -191,6 +215,22 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                             Text("ESCOLHER UM VÍDEO", fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = 1.sp)
                         }
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xCC111B2D)),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, Color(0x445FC8D8)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("DIAGNÓSTICO E RELATÓRIOS", color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Text("Histórico salvo continuamente. Se o player fechar inesperadamente, volte aqui para recuperar os registros da sessão anterior.", color = Color(0xFFB7C4D6), fontSize = 11.sp, lineHeight = 16.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onCopyDiagnostics, modifier = Modifier.weight(1f)) { Text("COPIAR RELATÓRIO", fontSize = 9.sp, maxLines = 1) }
+                        Button(onClick = onShareDiagnostics, modifier = Modifier.weight(1f)) { Text("COMPARTILHAR", fontSize = 9.sp, maxLines = 1) }
                     }
                 }
             }
@@ -402,15 +442,27 @@ private fun CinemaPlayer(
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     " • Conversão SDR→HDR10: ainda não ativada"
             }
-            override fun onPlaybackStateChanged(state: Int) { playbackState = state }
-            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { updateStreamInfo() }
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
+                DiagnosticsLogger.record("PLAYER_STATE", "state=$state (${stateLabel(state)}); positionMs=${player.currentPosition}; durationMs=${player.duration}")
+            }
+            override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                DiagnosticsLogger.record("PLAYBACK", "isPlaying=$isPlayingNow; positionMs=${player.currentPosition}; speed=${player.playbackParameters.speed}")
+            }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                updateStreamInfo()
+                DiagnosticsLogger.record("TRACKS", "tracks changed; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; audio=${player.audioFormat?.sampleMimeType}")
+            }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateStreamInfo() }
             override fun onPlayerError(error: PlaybackException) {
+                DiagnosticsLogger.record("MEDIA3_PLAYER_ERROR", "code=${error.errorCode}; name=${error.errorCodeName}; message=${error.message}\ncause=${error.cause}\n${error.stackTraceToString()}")
                 onError("Não foi possível reproduzir este arquivo: " + error.errorCodeName)
             }
         }
         player.addListener(listener)
+        DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; motionSupported=$motionSupported; motionEnabled=$motionEnabled; targetFps=$motionTargetFps")
         onDispose {
+            DiagnosticsLogger.record("PLAYER_RELEASE", "positionMs=${player.currentPosition}; state=${player.playbackState}; playWhenReady=${player.playWhenReady}")
             resumePositionMs = player.currentPosition
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
