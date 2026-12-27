@@ -96,7 +96,7 @@ private fun CinemaFlowApp() {
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
-    var motionTargetFps by remember { mutableIntStateOf(120) }
+    var motionTargetFps by remember { mutableIntStateOf(60) }
     val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
