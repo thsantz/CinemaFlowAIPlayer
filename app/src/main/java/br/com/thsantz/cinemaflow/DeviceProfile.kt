@@ -14,28 +14,32 @@ data class DeviceProfile(
 ) {
     companion object {
         fun read(context: Context): DeviceProfile {
-            val display = context.getSystemService(WindowManager::class.java).defaultDisplay
-            val refresh = display.refreshRate
-            val hdrTypes = display.hdrCapabilities?.supportedHdrTypes.orEmpty()
-            val hdrNames = buildList {
+            val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val display = manager.defaultDisplay
+            val refresh = display?.refreshRate ?: 0f
+            val hdrTypes: IntArray = display?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
+            val hdrNames = buildList<String> {
                 if (2 in hdrTypes) add("HDR10")
                 if (3 in hdrTypes) add("HLG")
                 if (4 in hdrTypes) add("HDR10+")
                 if (1 in hdrTypes) add("Dolby Vision")
             }.ifEmpty { listOf("Não anunciado pelo display") }.joinToString(" • ")
-            val decoders = runCatching {
+
+            val decoderTypes: Set<String> = runCatching {
                 MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-                    .filterNot { it.isEncoder }
-                    .flatMap { it.supportedTypes }
-                    .map { it.lowercase() }
+                    .asSequence()
+                    .filterNot { codec -> codec.isEncoder }
+                    .flatMap { codec -> codec.supportedTypes.asSequence() }
+                    .map { type -> type.lowercase(java.util.Locale.ROOT) }
                     .toSet()
             }.getOrDefault(emptySet())
+
             return DeviceProfile(
                 deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
                 refreshRate = String.format(java.util.Locale.US, "%.0f Hz", refresh),
                 hdrFormats = hdrNames,
-                hevcDecoder = decoders.any { it == "video/hevc" },
-                av1Decoder = decoders.any { it == "video/av01" }
+                hevcDecoder = "video/hevc" in decoderTypes,
+                av1Decoder = "video/av01" in decoderTypes
             )
         }
     }
