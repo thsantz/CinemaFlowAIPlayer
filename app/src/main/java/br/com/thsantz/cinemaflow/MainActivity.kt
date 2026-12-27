@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -71,8 +73,9 @@ private fun CinemaFlowApp() {
         }
     }
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF77D8FF), secondary = Color(0xFFB5A1FF),
-        background = Color(0xFF080D16), surface = Color(0xFF121B2A)
+        primary = Color(0xFF63E4F2), secondary = Color(0xFF9B8CFF),
+        tertiary = Color(0xFFFFC36B), background = Color(0xFF070B14),
+        surface = Color(0xFF111A2B), surfaceVariant = Color(0xFF1A2740)
     )) {
         if (videoUri == null) {
             HomeScreen(
@@ -93,64 +96,143 @@ private fun CinemaFlowApp() {
 private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupported: Boolean) {
     val context = LocalContext.current
     val profile = remember { DeviceProfile.read(context) }
-    val bg = Color(0xFF080D16)
-    Box(Modifier.fillMaxSize().background(
-        Brush.verticalGradient(listOf(Color(0xFF172A43), bg, Color(0xFF080D16)))
-    )) {
+    val cyan = Color(0xFF63E4F2)
+    val violet = Color(0xFF9B8CFF)
+    val amber = Color(0xFFFFC36B)
+    val muted = Color(0xFF9BAAC2)
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF17233D), Color(0xFF090F1C), Color(0xFF060911)))
+        )
+    ) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 22.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(horizontal = 22.dp, vertical = 18.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Movie, null, tint = Color(0xFF77D8FF), modifier = Modifier.size(34.dp))
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                    Text("AI PLAYER  •  0.4.0", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                androidx.compose.foundation.Image(
+                    painter = painterResource(id = R.drawable.ic_cinemaflow_logo),
+                    contentDescription = "CinemaFlow",
+                    modifier = Modifier.size(58.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
+                        letterSpacing = 2.4.sp, color = Color.White)
+                    Text("AI CINEMA PLAYER  /  0.5.0", color = cyan, fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
+                }
+                Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, Color(0x6663E4F2))) {
+                    Text("BETA", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text("Sua sala de cinema.", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("Abra seus vídeos e reproduza com o mecanismo Media3, usando a decodificação disponível no aparelho.",
-                color = Color(0xFFB7C4D6), fontSize = 14.sp)
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC142338)),
-                shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                    Text("CINEMA ENGINE", color = Color(0xFF77D8FF), fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                    EngineRow("Playback Engine", "Media3 / ExoPlayer / MediaCodec", "ATIVO")
-                    EngineRow("Acesso a arquivos", "Seletor Android • SAF", "ATIVO")
-                    EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS", if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
-                    EngineRow("HDR Engine", "Leitura do HDR presente no arquivo", "DETECÇÃO")
-                    EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "NÃO IMPLEMENTADO")
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(30.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+            ) {
+                Box(Modifier.background(
+                    Brush.linearGradient(listOf(Color(0xFF253A5B), Color(0xFF17233B), Color(0xFF241F43)))
+                )) {
+                    Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50)) {
+                                Text("A EXPERIÊNCIA CINEMA", Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    color = cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("✦", color = amber, fontSize = 22.sp)
+                        }
+                        Text("Sua sala de cinema.\nSem sair da tela.", color = Color.White,
+                            fontSize = 29.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Reprodução avançada, imagem imersiva e tecnologia inteligente em um só lugar.",
+                            color = Color(0xFFD0D9E8), fontSize = 13.sp, lineHeight = 19.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FeatureChip("HDR", cyan)
+                            FeatureChip("GPU MOTION", violet)
+                            FeatureChip("MEDIA3", amber)
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Button(
+                            onClick = onOpen,
+                            modifier = Modifier.fillMaxWidth().height(58.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = cyan, contentColor = Color(0xFF07121C))
+                        ) {
+                            Icon(Icons.Default.FolderOpen, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("ESCOLHER UM VÍDEO", fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp)
+                        }
+                    }
                 }
             }
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC142338)),
-                shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("TECNOLOGIA CINEMAFLOW", color = Color.White, fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                Spacer(Modifier.weight(1f))
+                Text("ENGINE STATUS", color = muted, fontSize = 9.sp, letterSpacing = 1.sp)
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xCC111B2D)),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Color(0x332F5475)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    EngineRow("Playback Engine", "Media3 • ExoPlayer • MediaCodec", "ATIVO")
+                    HorizontalDivider(color = Color(0x223C5878))
+                    EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS",
+                        if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
+                    HorizontalDivider(color = Color(0x223C5878))
+                    EngineRow("HDR Engine", "Detecção do sinal HDR presente no arquivo", "DETECÇÃO")
+                    HorizontalDivider(color = Color(0x223C5878))
+                    EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "EM EVOLUÇÃO")
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xAA111B2D)),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Color(0x223F4C70)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("APARELHO DETECTADO", color = Color(0xFF77D8FF), fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Movie, null, tint = violet)
+                        Spacer(Modifier.width(8.dp))
+                        Text("SEU DISPOSITIVO", color = violet, fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    }
                     Text(profile.deviceName, color = Color.White, fontWeight = FontWeight.SemiBold)
                     Text("Tela: ${profile.refreshRate} • ${profile.hdrFormats}",
-                        color = Color(0xFFB7C4D6), fontSize = 11.sp)
+                        color = muted, fontSize = 11.sp)
                     Text("HEVC: ${if (profile.hevcDecoder) "sim" else "não anunciado"}  •  AV1: ${if (profile.av1Decoder) "sim" else "não anunciado"}",
-                        color = Color(0xFF9EADC0), fontSize = 11.sp)
+                        color = muted, fontSize = 11.sp)
                 }
             }
             if (errorMessage != null) {
-                Text(errorMessage, color = Color(0xFFFF9B9B), fontSize = 12.sp)
+                Text(errorMessage, color = Color(0xFFFF8F9A), fontSize = 12.sp)
             }
-            Spacer(Modifier.weight(1f))
-            Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().height(58.dp),
-                shape = RoundedCornerShape(18.dp)) {
-                Icon(Icons.Default.FolderOpen, null)
-                Spacer(Modifier.width(10.dp))
-                Text("ABRIR VÍDEO", fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Text("FEITO PARA VER MAIS. SENTIR CADA CENA.", color = Color(0xFF71839E),
+                    fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             }
-            Text("0.4.0 • Reprodução nativa com interpolação GPU experimental.",
-                color = Color(0xFF8796AA), fontSize = 11.sp)
         }
+    }
+}
+
+@Composable
+private fun FeatureChip(label: String, tint: Color) {
+    Surface(color = tint.copy(alpha = 0.12f), shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))) {
+        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            color = tint, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
     }
 }
 
@@ -226,7 +308,7 @@ private fun CinemaPlayer(
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("VOLTAR") }
             Spacer(Modifier.weight(1f))
-            Text("CINEMAFLOW PLAYER", color = Color(0xFF77D8FF), fontSize = 12.sp,
+            Text("CINEMAFLOW", color = Color(0xFF63E4F2), fontSize = 12.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -258,13 +340,13 @@ private fun CinemaPlayer(
             Icon(Icons.Default.Tune, null, tint = Color(0xFF77D8FF))
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("DIAGNÓSTICO REAL DO SINAL", color = Color.White, fontSize = 12.sp,
+                Text("CINEMA CONTROL • SINAL REAL", color = Color.White, fontSize = 12.sp,
                     fontWeight = FontWeight.Bold)
                 Text(stateLabel(playbackState), color = Color(0xFF9EADC0), fontSize = 11.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("INTERPOLAÇÃO REAL DE MOVIMENTO", color = Color.White,
+                        Text("MOTION ENGINE • INTERPOLAÇÃO", color = Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text("Quadros intermediários por GPU • até 120 FPS",
                             color = Color(0xFF8DA6C2), fontSize = 9.sp)
