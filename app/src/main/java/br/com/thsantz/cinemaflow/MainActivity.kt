@@ -45,6 +45,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import io.github.ivorisnoob.smoothmotion.media3.FrameInterpolationStatus
 import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
 private fun CinemaFlowApp() {
     val context = LocalContext.current
     var videoUri by remember { mutableStateOf<Uri?>(null) }
+    var videoMimeType by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
@@ -109,15 +112,24 @@ private fun CinemaFlowApp() {
             errorMessage = null
             scope.launch {
                 try {
+                    val displayName = DvdIsoSupport.displayName(context, uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    val mime = context.contentResolver.getType(uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
                     if (DvdIsoSupport.isIso(context, uri)) {
-                        errorMessage = "Preparando DVD ISO… lendo VIDEO_TS e montando o título principal."
-                        videoUri = DvdIsoSupport.prepareMainTitle(context, uri)
+                        errorMessage = "Preparando DVD ISO… lendo VIDEO_TS."
+                        val extracted = DvdIsoSupport.prepareMainTitle(context, uri)
+                        videoUri = extracted
+                        videoMimeType = MimeTypes.VIDEO_MP2P
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${MimeTypes.VIDEO_MP2P}")
                         errorMessage = null
                     } else {
+                        val isVob = displayName.endsWith(".vob") || displayName.endsWith(".mpg") || displayName.endsWith(".mpeg")
+                        videoMimeType = if (isVob) MimeTypes.VIDEO_MP2P else null
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=${if (isVob) "MPEG_PS" else "AUTO"}; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${videoMimeType ?: "auto"}")
                         videoUri = uri
                     }
                 } catch (t: Throwable) {
                     videoUri = null
+                    videoMimeType = null
                     errorMessage = "Falha ao abrir DVD ISO: ${t.message ?: t.javaClass.simpleName}"
                 }
             }
@@ -148,7 +160,7 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            CinemaPlayer(uri = videoUri!!, motionEnabled = motionEnabled, motionSupported = motionSupported,
+            CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, motionEnabled = motionEnabled, motionSupported = motionSupported,
                 motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
                 onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
                 onError = { errorMessage = it; videoUri = null })
@@ -320,6 +332,7 @@ private fun FeatureChip(label: String, tint: Color) {
 @Composable
 private fun CinemaPlayer(
     uri: Uri,
+    mediaMimeType: String?,
     motionEnabled: Boolean,
     motionSupported: Boolean,
     motionTargetFps: Int,
@@ -343,7 +356,7 @@ private fun CinemaPlayer(
     var dvdUpscaleMenu by remember { mutableStateOf(false) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
-    var stereoCompatibility by remember(uri) { mutableStateOf(false) }
+    var stereoCompatibility by remember(uri) { mutableStateOf(true) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -378,14 +391,7 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(imageSaturation, imageContrast, imageBrightness, imageShadows) {
-        colorGradeEffect.update(
-            saturationPercent = imageSaturation,
-            contrastPercent = imageContrast,
-            brightnessPercent = imageBrightness,
-            shadowsPercent = imageShadows
-        )
-    }
+    // Color processing is intentionally bypassed to preserve decoded source values.
 
     LaunchedEffect(stereoCompatibility) {
         val params = trackSelector.buildUponParameters()
@@ -404,16 +410,21 @@ private fun CinemaPlayer(
             .setTrackSelector(trackSelector)
             .build()
         builtPlayer.setHandleAudioBecomingNoisy(true)
+        builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        builtPlayer.volume = 1f
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
             otherEffects = buildList {
-                add(colorGradeEffect)
                 if (isDvdIsoPlayback && dvdUpscaleHeight > 0) add(Presentation.createForHeight(dvdUpscaleHeight))
             }
         )
-        builtPlayer.setMediaItem(MediaItem.fromUri(uri))
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (mediaMimeType != null) setMimeType(mediaMimeType)
+        }.build()
+        builtPlayer.setMediaItem(mediaItem)
+        DiagnosticsLogger.record("AUDIO_OUTPUT_CONFIG", "volume=${builtPlayer.volume}; audioAttributes=DEFAULT; focus=true; preferredChannels=${if (stereoCompatibility) 2 else 8}")
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
         builtPlayer.playWhenReady = resumeWhenReady
         builtPlayer.prepare()
@@ -820,29 +831,8 @@ private fun CinemaPlayer(
                         }
                     }
                     HorizontalDivider(color = Color(0x334D647E))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("AJUSTES DE IMAGEM", color = Color(0xFF63E4F2),
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            imageSaturation = 100f
-                            imageContrast = 0f
-                            imageBrightness = 0f
-                            imageShadows = 0f
-                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                            Text("RESTAURAR", color = Color(0xFFFFC36B), fontSize = 8.sp)
-                        }
-                    }
-                    ImageAdjustmentSlider("Saturação", imageSaturation, " ${imageSaturation.toInt()}%",
-                        0f..200f) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast),
-                        -100f..100f) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness),
-                        -100f..100f) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras / nível de preto", imageShadows, signedPercent(imageShadows),
-                        -100f..100f) { imageShadows = it }
-                    Text("Ajustes aplicados em tempo real pela GPU. Sombras controla a elevação do nível de preto.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Processamento de cor desativado para preservar as cores e a faixa dinâmica do arquivo.", color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
                     if (isDvdIsoPlayback) {
                         HorizontalDivider(color = Color(0x334D647E))
