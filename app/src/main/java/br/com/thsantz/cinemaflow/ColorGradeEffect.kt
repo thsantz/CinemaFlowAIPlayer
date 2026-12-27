@@ -4,14 +4,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.RgbMatrix
 
 /**
- * Mutable, single-pass RGB grade. Media3's GL shader reads these values for each frame,
- * so sliders update the picture without replacing SmoothMotion's effect chain.
+ * Mutable single-pass SDR grade.
  *
- * Brightness and black-level lift are subtle linear-light offsets to reduce HDR clipping.
+ * The neutral UI position (100%) includes a restrained +5% saturation baseline to
+ * compensate for the slightly muted appearance of many SDR transfers. HDR frames are
+ * intentionally left untouched until they are explicitly tone-mapped to SDR.
  */
 @UnstableApi
 internal class ColorGradeEffect : RgbMatrix {
-    @Volatile private var saturationPercent: Float = 100f
+    @Volatile private var saturationPercent: Float = 105f
     @Volatile private var contrastPercent: Float = 0f
     @Volatile private var brightnessPercent: Float = 0f
     @Volatile private var shadowsPercent: Float = 0f
@@ -22,24 +23,22 @@ internal class ColorGradeEffect : RgbMatrix {
         brightnessPercent: Float,
         shadowsPercent: Float
     ) {
-        this.saturationPercent = saturationPercent.coerceIn(0f, 200f)
+        this.saturationPercent = (saturationPercent.coerceIn(0f, 200f) * 1.05f).coerceIn(0f, 210f)
         this.contrastPercent = contrastPercent.coerceIn(-100f, 100f)
         this.brightnessPercent = brightnessPercent.coerceIn(-100f, 100f)
         this.shadowsPercent = shadowsPercent.coerceIn(-100f, 100f)
     }
 
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
-        // Keep native HDR/Dolby Vision pixels untouched by this SDR-oriented RGB grade.
-        if (useHdr) return floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        // Never apply an SDR matrix directly to native HDR/Dolby Vision frames.
+        if (useHdr) return IDENTITY_MATRIX
 
         val saturation = saturationPercent / 100f
         val contrast = (contrastPercent / 100f) * 0.6f
         val contrastFactor = (1f + contrast) / (1.0001f - contrast)
-
-        // Linear-light luma coefficients: BT.2020 for HDR, BT.709 for SDR.
-        val wr = if (useHdr) 0.2627f else 0.2126f
-        val wg = if (useHdr) 0.6780f else 0.7152f
-        val wb = if (useHdr) 0.0593f else 0.0722f
+        val wr = 0.2126f
+        val wg = 0.7152f
+        val wb = 0.0722f
         val inverseSat = 1f - saturation
 
         val rR = (inverseSat * wr + saturation) * contrastFactor
@@ -52,12 +51,10 @@ internal class ColorGradeEffect : RgbMatrix {
         val bG = (inverseSat * wg) * contrastFactor
         val bB = (inverseSat * wb + saturation) * contrastFactor
 
-        // Lift adjusts the black floor; brightness is a separate exposure offset.
         val lift = (brightnessPercent / 100f) * 0.10f +
             (shadowsPercent / 100f) * 0.06f
         val offset = ((1f - contrastFactor) * 0.5f) + lift
 
-        // Android/OpenGL column-major 4x4 color matrix.
         return floatArrayOf(
             rR, gR, bR, 0f,
             rG, gG, bG, 0f,
@@ -67,8 +64,17 @@ internal class ColorGradeEffect : RgbMatrix {
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
-        saturationPercent == 100f &&
+        saturationPercent == 105f &&
             contrastPercent == 0f &&
             brightnessPercent == 0f &&
             shadowsPercent == 0f
+
+    private companion object {
+        val IDENTITY_MATRIX = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f
+        )
+    }
 }
