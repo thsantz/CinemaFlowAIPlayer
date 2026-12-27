@@ -321,6 +321,11 @@ private fun CinemaPlayer(
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
+    var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
+    var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
+    var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
+    var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
+    val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
@@ -350,12 +355,22 @@ private fun CinemaPlayer(
         }
     }
 
+    LaunchedEffect(imageSaturation, imageContrast, imageBrightness, imageShadows) {
+        colorGradeEffect.update(
+            saturationPercent = imageSaturation,
+            contrastPercent = imageContrast,
+            brightnessPercent = imageBrightness,
+            shadowsPercent = imageShadows
+        )
+    }
+
     val playback = remember(uri, trackSelector, motionTargetFps) {
         val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
         val motion = SmoothMotion.install(
             builtPlayer, context,
-            SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps)
+            SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
+            otherEffects = listOf(colorGradeEffect)
         )
         builtPlayer.setMediaItem(MediaItem.fromUri(uri))
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
@@ -591,8 +606,9 @@ private fun CinemaPlayer(
         if (controlsVisible) {
             Column(
                 Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 14.dp)
-                    .widthIn(max = 330.dp)
+                    .widthIn(max = 360.dp).heightIn(max = 620.dp)
                     .background(Color(0xD9101722), RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -639,6 +655,31 @@ private fun CinemaPlayer(
                             }
                         }
                     }
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("AJUSTES DE IMAGEM", color = Color(0xFF63E4F2),
+                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            imageSaturation = 100f
+                            imageContrast = 0f
+                            imageBrightness = 0f
+                            imageShadows = 0f
+                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                            Text("RESTAURAR", color = Color(0xFFFFC36B), fontSize = 8.sp)
+                        }
+                    }
+                    ImageAdjustmentSlider("Saturação", imageSaturation, " ${imageSaturation.toInt()}%",
+                        0f..200f) { imageSaturation = it }
+                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast),
+                        -100f..100f) { imageContrast = it }
+                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness),
+                        -100f..100f) { imageBrightness = it }
+                    ImageAdjustmentSlider("Sombras / nível de preto", imageShadows, signedPercent(imageShadows),
+                        -100f..100f) { imageShadows = it }
+                    Text("Ajustes aplicados em tempo real pela GPU. Sombras controla a elevação do nível de preto.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    HorizontalDivider(color = Color(0x334D647E))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
                             TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
@@ -673,6 +714,38 @@ private fun CinemaPlayer(
         }
     }
 }
+
+@Composable
+private fun ImageAdjustmentSlider(
+    label: String,
+    value: Float,
+    valueLabel: String,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            Text(valueLabel, color = Color(0xFF63E4F2), fontSize = 9.sp,
+                fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth().height(25.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = Color(0xFF63E4F2),
+                activeTrackColor = Color(0xFF63E4F2),
+                inactiveTrackColor = Color(0x665D718C)
+            )
+        )
+    }
+}
+
+private fun signedPercent(value: Float): String =
+    (if (value > 0f) "+" else "") + value.toInt() + "%"
 
 private fun motionStatusLabel(status: FrameInterpolationStatus): String = when (status) {
     FrameInterpolationStatus.Disabled -> "Interpolação desligada"
