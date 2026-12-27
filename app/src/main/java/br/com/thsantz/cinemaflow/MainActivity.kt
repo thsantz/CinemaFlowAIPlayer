@@ -2,6 +2,8 @@ package br.com.thsantz.cinemaflow
 
 import android.net.Uri
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -61,6 +63,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
+        // Request HDR window color mode only when the physical display advertises HDR10.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.colorMode = if (HdrDisplayCapabilities.read(this).hdr10Supported) {
+                ActivityInfo.COLOR_MODE_HDR
+            } else {
+                ActivityInfo.COLOR_MODE_DEFAULT
+            }
+        }
         setContent { CinemaFlowApp() }
     }
 }
@@ -133,7 +143,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 2.4.sp, color = Color.White)
-                    Text("AI CINEMA PLAYER  /  0.8.0", color = cyan, fontSize = 10.sp,
+                    Text("AI CINEMA PLAYER  /  0.8.1", color = cyan, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 }
                 Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
@@ -203,7 +213,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                     EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS",
                         if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
                     HorizontalDivider(color = Color(0x223C5878))
-                    EngineRow("HDR Engine", "Detecção do sinal HDR presente no arquivo", "DETECÇÃO")
+                    EngineRow("HDR Engine", "Leitura HDR da tela e do fluxo • conversor em desenvolvimento", if (HdrDisplayCapabilities.read(context).hdr10Supported) "TELA HDR10" else "TELA SDR")
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "EM EVOLUÇÃO")
                 }
@@ -267,6 +277,7 @@ private fun CinemaPlayer(
     val deviceProfile = remember(context) { DeviceProfile.read(context) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
+    val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var speedMenu by remember { mutableStateOf(false) }
     var fpsMenu by remember { mutableStateOf(false) }
