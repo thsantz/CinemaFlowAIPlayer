@@ -22,45 +22,64 @@ import kotlinx.coroutines.delay
 import org.videolan.libvlc.util.VLCVideoLayout
 
 /**
- * Main playback surface backed by LibVLC. Audio bitstreams are decoded by VLC;
- * passthrough is disabled in LibVlcPlaybackEngine so Android receives PCM.
+ * LibVLC playback surface. Playback is deliberately gated on successful attachment
+ * of VLCVideoLayout; starting the native player before the video surface exists can
+ * leave playback in a broken/black state on some Android devices.
  */
 @Composable
 internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
-    val engine = remember(uri) { LibVlcPlaybackEngine(context) }
+    val engine = remember(uri) {
+        LibVlcPlaybackEngine(context) { eventType ->
+            DiagnosticsLogger.record("LIBVLC_EVENT", "type=$eventType; uri=$uri")
+        }
+    }
+    var videoAttached by remember(uri) { mutableStateOf(false) }
     var playing by remember(uri) { mutableStateOf(false) }
     var position by remember(uri) { mutableLongStateOf(0L) }
     var duration by remember(uri) { mutableLongStateOf(0L) }
     var audioTracks by remember(uri) { mutableStateOf(emptyList<Pair<Int, String>>()) }
     var subtitleTracks by remember(uri) { mutableStateOf(emptyList<Pair<Int, String>>()) }
-    var selectedAudio by remember(uri) { mutableIntStateOf(-1) }
-    var selectedSubtitle by remember(uri) { mutableIntStateOf(-1) }
     var rate by remember(uri) { mutableFloatStateOf(1f) }
     var controls by remember { mutableStateOf(true) }
 
     DisposableEffect(engine) {
         onDispose {
-            DiagnosticsLogger.record("LIBVLC_RELEASE", "uri=$uri")
+            DiagnosticsLogger.record("LIBVLC_RELEASE", "uri=$uri; attached=$videoAttached")
             engine.release()
         }
     }
 
-    LaunchedEffect(engine, uri) {
+    LaunchedEffect(engine, uri, videoAttached) {
+        if (!videoAttached) return@LaunchedEffect
         val current = engine
+        var lastAudioTracks: List<Pair<Int, String>>? = null
+        var lastSubtitleTracks: List<Pair<Int, String>>? = null
         runCatching {
+            DiagnosticsLogger.record("LIBVLC_PLAY_REQUEST", "uri=$uri; surfaceAttached=true; audioPassthrough=false")
             current.play(uri)
-            DiagnosticsLogger.record("LIBVLC_PLAY", "uri=$uri; audioPassthrough=false; softwareAudioPreferred=true")
+            DiagnosticsLogger.record("LIBVLC_PLAY", "uri=$uri; surfaceAttached=true; softwareAudioPreferred=true")
         }.onFailure {
             DiagnosticsLogger.record("LIBVLC_PLAY_ERROR", it.stackTraceToString())
-            onError("Falha ao abrir vídeo no LibVLC: ${it.message}")
+            onError("Falha ao iniciar reprodução: ${it.message ?: it.javaClass.simpleName}")
+            return@LaunchedEffect
         }
         while (true) {
             position = current.player.time.coerceAtLeast(0L)
             duration = current.player.length.coerceAtLeast(0L)
             playing = current.player.isPlaying
-            audioTracks = current.audioTracks()
-            subtitleTracks = current.subtitleTracks()
+            val newAudioTracks = current.audioTracks()
+            val newSubtitleTracks = current.subtitleTracks()
+            audioTracks = newAudioTracks
+            subtitleTracks = newSubtitleTracks
+            if (newAudioTracks != lastAudioTracks) {
+                DiagnosticsLogger.record("LIBVLC_AUDIO_TRACKS", "count=${newAudioTracks.size}; tracks=${newAudioTracks.joinToString { "${it.first}:${it.second}" }}")
+                lastAudioTracks = newAudioTracks
+            }
+            if (newSubtitleTracks != lastSubtitleTracks) {
+                DiagnosticsLogger.record("LIBVLC_SUBTITLE_TRACKS", "count=${newSubtitleTracks.size}; tracks=${newSubtitleTracks.joinToString { "${it.first}:${it.second}" }}")
+                lastSubtitleTracks = newSubtitleTracks
+            }
             delay(500)
         }
     }
@@ -68,9 +87,18 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { viewContext ->
-                VLCVideoLayout(viewContext).also { layout -> engine.attach(layout) }
+                VLCVideoLayout(viewContext).also { layout ->
+                    runCatching { engine.attach(layout) }
+                        .onSuccess {
+                            DiagnosticsLogger.record("LIBVLC_SURFACE_ATTACHED", "uri=$uri")
+                            videoAttached = true
+                        }
+                        .onFailure {
+                            DiagnosticsLogger.record("LIBVLC_ATTACH_ERROR", it.stackTraceToString())
+                            onError("Falha ao conectar a tela de vídeo: ${it.message ?: it.javaClass.simpleName}")
+                        }
+                }
             },
-            update = { layout -> if (!layout.isAttachedToWindow) Unit else Unit },
             modifier = Modifier.fillMaxSize()
         )
         if (controls) {
@@ -88,32 +116,30 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
                 Slider(
                     value = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                     onValueChange = { if (duration > 0) position = (it * duration).toLong() },
-                    onValueChangeFinished = { engine?.seekTo(position) }
+                    onValueChangeFinished = { engine.seekTo(position) }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
-                    IconButton(onClick = { engine?.seekTo((position - 10_000L).coerceAtLeast(0L)) }) {
+                    IconButton(onClick = { engine.seekTo((position - 10_000L).coerceAtLeast(0L)) }) {
                         Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White)
                     }
                     IconButton(onClick = {
-                        if (playing) engine?.pause() else engine?.resume()
+                        if (playing) engine.pause() else engine.resume()
                         playing = !playing
                     }) {
                         Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                             if (playing) "Pausar" else "Reproduzir", tint = Color(0xFF63E4F2))
                     }
-                    IconButton(onClick = { engine?.seekTo((position + 10_000L).coerceAtMost(duration)) }) {
+                    IconButton(onClick = { engine.seekTo((position + 10_000L).coerceAtMost(duration)) }) {
                         Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
                     }
                     var speedExpanded by remember { mutableStateOf(false) }
                     Box {
-                        TextButton(onClick = { speedExpanded = true }) {
-                            Text("${rate}x", color = Color.White)
-                        }
+                        TextButton(onClick = { speedExpanded = true }) { Text("${rate}x", color = Color.White) }
                         DropdownMenu(expanded = speedExpanded, onDismissRequest = { speedExpanded = false }) {
                             listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
                                 DropdownMenuItem(text = { Text("${value}x") }, onClick = {
                                     rate = value
-                                    engine?.setRate(value)
+                                    engine.setRate(value)
                                     speedExpanded = false
                                 })
                             }
@@ -128,8 +154,9 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
                         DropdownMenu(expanded = audioExpanded, onDismissRequest = { audioExpanded = false }) {
                             audioTracks.forEach { (id, name) ->
                                 DropdownMenuItem(text = { Text(name) }, onClick = {
-                                    engine?.selectAudioTrack(id); selectedAudio = id; audioExpanded = false
-                                    DiagnosticsLogger.record("LIBVLC_AUDIO_TRACK", "id=$id; name=$name")
+                                    engine.selectAudioTrack(id)
+                                    audioExpanded = false
+                                    DiagnosticsLogger.record("LIBVLC_AUDIO_TRACK_SELECTED", "id=$id; name=$name")
                                 })
                             }
                             if (audioTracks.isEmpty()) DropdownMenuItem(text = { Text("Nenhuma faixa listada") }, onClick = { audioExpanded = false })
@@ -139,21 +166,23 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
                         TextButton(onClick = { subtitleExpanded = true }) { Text("LEGENDAS ${subtitleTracks.size}", color = Color.White) }
                         DropdownMenu(expanded = subtitleExpanded, onDismissRequest = { subtitleExpanded = false }) {
                             DropdownMenuItem(text = { Text("Desativar legendas") }, onClick = {
-                                engine?.selectSubtitleTrack(-1); selectedSubtitle = -1; subtitleExpanded = false
+                                engine.selectSubtitleTrack(-1)
+                                subtitleExpanded = false
                             })
                             subtitleTracks.forEach { (id, name) ->
                                 DropdownMenuItem(text = { Text(name) }, onClick = {
-                                    engine?.selectSubtitleTrack(id); selectedSubtitle = id; subtitleExpanded = false
-                                    DiagnosticsLogger.record("LIBVLC_SUBTITLE_TRACK", "id=$id; name=$name")
+                                    engine.selectSubtitleTrack(id)
+                                    subtitleExpanded = false
+                                    DiagnosticsLogger.record("LIBVLC_SUBTITLE_SELECTED", "id=$id; name=$name")
                                 })
                             }
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(if (duration > 0) "${position / 1000}s / ${duration / 1000}s" else "Carregando…",
+                    Text(if (duration > 0) "${position / 1000}s / ${duration / 1000}s" else "Conectando vídeo…",
                         color = Color(0xFF9BAAC2), fontSize = 10.sp)
                 }
-                Text("Áudio decodificado pelo LibVLC • passthrough desativado • saída PCM quando suportada",
+                Text("Áudio decodificado pelo LibVLC • passthrough desativado • PCM quando suportado",
                     color = Color(0xFF8DA6C2), fontSize = 9.sp)
             }
         } else {
