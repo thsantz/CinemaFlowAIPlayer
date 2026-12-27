@@ -64,7 +64,7 @@ internal class ColorGradeEffect : RgbMatrix {
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
-        saturationPercent == 105f &&
+        saturationPercent == 100f &&
             contrastPercent == 0f &&
             brightnessPercent == 0f &&
             shadowsPercent == 0f
