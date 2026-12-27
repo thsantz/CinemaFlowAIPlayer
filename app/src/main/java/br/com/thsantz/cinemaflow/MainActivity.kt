@@ -54,6 +54,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TrackSelectionDialogBuilder
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -539,6 +540,18 @@ private fun CinemaPlayer(
                                 )
                             }
                         }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
+                    }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                        Text("ÁUDIO", color = Color.White, fontSize = 9.sp)
+                    }
+                    TextButton(onClick = {
+                        TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
+                    }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                        Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
