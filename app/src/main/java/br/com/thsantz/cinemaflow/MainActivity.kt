@@ -68,11 +68,12 @@ class MainActivity : ComponentActivity() {
         DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
-        // Keep the player window in the standard SDR color mode. Do not request HDR output.
+        // Keep the presentation in the platform's standard color mode.
+        // Do not explicitly request HDR/Dolby Vision output from the app window.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
         }
-        DiagnosticsLogger.record("DISPLAY_MODE", "windowColorMode=DEFAULT; appDoesNotRequestHdrOutput=true")
+        DiagnosticsLogger.record("DISPLAY_MODE", "windowColorMode=DEFAULT; hdrOutputNotRequested=true")
         setContent { CinemaFlowApp() }
     }
 
@@ -131,7 +132,9 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            LibVlcCinemaPlayer(uri = videoUri!!, onBack = { videoUri = null },
+            CinemaPlayer(uri = videoUri!!, motionEnabled = motionEnabled, motionSupported = motionSupported,
+                motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
+                onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
                 onError = { errorMessage = it; videoUri = null })
         }
     }
@@ -199,7 +202,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FeatureChip("HDR", cyan)
                             FeatureChip("GPU MOTION", violet)
-                            FeatureChip("LIBVLC", amber)
+                            FeatureChip("MEDIA3", amber)
                         }
                         Spacer(Modifier.height(2.dp))
                         Button(
@@ -246,7 +249,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    EngineRow("Playback Engine", "LibVLC • software audio decode • PCM", "ATIVO")
+                    EngineRow("Playback Engine", "Media3 • ExoPlayer • MediaCodec", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS",
                         if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
@@ -376,7 +379,13 @@ private fun CinemaPlayer(
     val playback = remember(uri, trackSelector) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
-        val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val builtPlayer = ExoPlayer.Builder(context)
+            .setRenderersFactory(renderersFactory)
+            .setTrackSelector(trackSelector)
+            .build()
+        builtPlayer.setHandleAudioBecomingNoisy(true)
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
