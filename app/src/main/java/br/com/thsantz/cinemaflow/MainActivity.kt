@@ -467,7 +467,19 @@ private fun CinemaPlayer(
                 "; outputFps=" + c.outputFps + "; targetFps=" + c.targetFps +
                 "; synthesized=" + c.synthesized + "; emitted=" + c.emitted +
                 "; pairs=" + c.pairs + "; unmatched=" + c.unmatchedPercent +
-                "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported
+                "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported +
+                "; isHdr=" + androidx.media3.common.ColorInfo.isTransferHdr(player.videoFormat?.colorInfo) +
+                "; videoMime=" + (player.videoFormat?.sampleMimeType ?: "?") +
+                "; videoCodecs=" + (player.videoFormat?.codecs ?: "?") +
+                "; videoSize=" + player.videoFormat?.width + "x" + player.videoFormat?.height +
+                "; declaredFps=" + player.videoFormat?.frameRate +
+                "; speed=" + player.playbackParameters.speed +
+                "; playbackState=" + player.playbackState +
+                "; isPlaying=" + player.isPlaying +
+                "; live=" + player.isCurrentMediaItemLive +
+                "; powerSave=" + (context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode) +
+                "; thermal=" + (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus else "n/a") +
+                "; displayHz=" + context.getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate
             DiagnosticsLogger.record("MOTION_GPU_COUNTERS", counters)
             delay(5_000)
         }
