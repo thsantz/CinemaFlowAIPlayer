@@ -836,6 +836,23 @@ private fun CinemaPlayer(
                     }
                     Text("Se o áudio multicanal falhar, ative esta opção e escolha uma faixa estéreo, se existir.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text("CODECS DISPONÍVEIS NO APARELHO", color = Color(0xFF9B8CFF),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Text(audioCodecReport.available.joinToString(" • ").ifBlank { "Nenhum decoder listado pelo Android" },
+                        color = Color.White, fontSize = 9.sp, lineHeight = 13.sp)
+                    Text("Inventário do Android: AAC, MP3, FLAC, Opus, Vorbis, PCM, AC-3, E-AC-3/Atmos, DTS, DTS-HD, TrueHD e outros são verificados. Só aparecem os decodificadores realmente anunciados pelo aparelho; isso não garante todos os perfis ou canais.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Text("CONVERSÃO HDR / DOLBY VISION → SDR", color = Color(0xFFFFC36B),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    OutlinedButton(onClick = { sdrOutputPicker.launch("CinemaFlow_SDR.mp4") },
+                        enabled = !exportBusy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (exportBusy) "CONVERTENDO PARA SDR…" else "EXPORTAR CÓPIA EM SDR • MP4", fontSize = 9.sp)
+                    }
+                    if (exportStatus.isNotBlank()) {
+                        Text(exportStatus, color = if (exportBusy) Color(0xFFFFC36B) else Color(0xFF8DA6C2),
+                            fontSize = 8.sp, lineHeight = 11.sp)
+                    }
                     HorizontalDivider(color = Color(0x334D647E))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
