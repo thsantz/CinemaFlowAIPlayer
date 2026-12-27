@@ -156,9 +156,6 @@ private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit
             setMediaItem(MediaItem.fromUri(uri))
             playWhenReady = true
             prepare()
-            addListener(object : Player.Listener {
-
-            })
         }
     }
     DisposableEffect(player) {
@@ -166,6 +163,12 @@ private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit
             private fun updateStreamInfo() {
                 val video = player.videoFormat
                 val audio = player.audioFormat
+                val transfer = video?.colorInfo?.colorTransfer
+                val sourceHdr = when (transfer) {
+                    C.COLOR_TRANSFER_ST2084 -> "HDR PQ / ST 2084"
+                    C.COLOR_TRANSFER_HLG -> "HDR HLG"
+                    else -> "SDR ou HDR não identificado"
+                }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
                     val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
                     video.width.toString() + "×" + video.height + fps + " • " + (video.sampleMimeType ?: "vídeo")
@@ -174,7 +177,8 @@ private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit
                     val channels = if (it.channelCount > 0) " • " + it.channelCount + " canais" else ""
                     (it.sampleMimeType ?: "áudio") + channels
                 } ?: "Áudio: aguardando faixa"
-                streamInfo = videoText + "\n" + audioText
+                val displayText = "Sinal: " + sourceHdr + "\nTela: " + deviceProfile.hdrFormats
+                streamInfo = videoText + "\n" + audioText + "\n" + displayText
             }
             override fun onPlaybackStateChanged(state: Int) { playbackState = state }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { updateStreamInfo() }
