@@ -399,7 +399,8 @@ private fun CinemaPlayer(
                     (it.sampleMimeType ?: "áudio") + channels
                 } ?: "Áudio: aguardando faixa"
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
-                    " • Tela: " + deviceProfile.hdrFormats
+                    " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
+                    " • Conversão SDR→HDR10: ainda não ativada"
             }
             override fun onPlaybackStateChanged(state: Int) { playbackState = state }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { updateStreamInfo() }
