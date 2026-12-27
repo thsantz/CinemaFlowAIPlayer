@@ -41,8 +41,6 @@ object DiagnosticsLogger {
                 previous?.uncaughtException(thread, error)
             }
             initialized = true
-            // Capture the interpolation engine's own GL/decoder/governor logs in the
-            // persistent report as well as logcat; this exposes why frames are not synthesized.
             SmoothMotionLog.logger = SmoothMotionLogger { priority, tag, message, error ->
                 val logText = if (error == null) message else message + "\n" + Log.getStackTraceString(error)
                 Log.println(priority, tag, logText)
@@ -71,9 +69,9 @@ object DiagnosticsLogger {
                     line.contains("[MOTION_ENGINE_LOG]") ||
                     line.contains("[MOTION_STATUS]")
             }
+            .toList()
             .takeLast(60)
             .map { it.replace(Regex("\\s+"), " ").take(220) }
-            .toList()
         buildString {
             appendLine("CINEMAFLOW • DIAGNÓSTICO")
             appendLine("${appVersion(context)} | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
