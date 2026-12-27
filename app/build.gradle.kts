@@ -5,7 +5,7 @@ plugins {
 }
 android {
     namespace = "br.com.thsantz.cinemaflow"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "br.com.thsantz.cinemaflow"
         minSdk = 29
