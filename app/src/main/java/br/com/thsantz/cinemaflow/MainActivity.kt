@@ -167,7 +167,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 2.4.sp, color = Color.White)
-                    Text("AI CINEMA PLAYER  /  0.8.1", color = cyan, fontSize = 10.sp,
+                    Text("AI CINEMA PLAYER  /  0.8.2", color = cyan, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 }
                 Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
@@ -362,6 +362,17 @@ private fun CinemaPlayer(
     val player = playback.first
     val smoothMotion = playback.second
     val motionStatus by smoothMotion.status.collectAsState()
+
+    LaunchedEffect(motionStatus) {
+        DiagnosticsLogger.record("MOTION_STATUS", motionStatusLabel(motionStatus))
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            delay(10_000)
+            DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}; motion=${motionStatusLabel(motionStatus)}")
+        }
+    }
 
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
