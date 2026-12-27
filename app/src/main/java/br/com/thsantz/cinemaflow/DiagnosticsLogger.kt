@@ -26,7 +26,7 @@ object DiagnosticsLogger {
             if (initialized) return
             logFile = File(context.applicationContext.filesDir, FILE_NAME)
             appendLocked("SYSTEM", "Diagnostics initialized")
-            appendLocked("DEVICE", "manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; device=${Build.DEVICE}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; app=0.8.2")
+            appendLocked("DEVICE", "manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; device=${Build.DEVICE}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; app=${BuildConfig.VERSION_NAME}")
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 runCatching {
@@ -54,7 +54,7 @@ object DiagnosticsLogger {
         buildString {
             appendLine("CINEMAFLOW AI PLAYER — RELATÓRIO DE DIAGNÓSTICO")
             appendLine("Gerado: ${timestamp()}")
-            appendLine("Versão: 0.8.2")
+            appendLine("Versão: ${BuildConfig.VERSION_NAME}")
             appendLine("Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("O relatório pode conter caminhos locais de arquivos e detalhes técnicos. Revise antes de compartilhar.")
