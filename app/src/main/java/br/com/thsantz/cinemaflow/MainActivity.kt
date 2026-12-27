@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -96,7 +97,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                    Text("AI PLAYER  •  0.2.1", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                    Text("AI PLAYER  •  0.3.0", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -110,9 +111,9 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
                         fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                     EngineRow("Playback Engine", "Media3 / ExoPlayer / MediaCodec", "ATIVO")
                     EngineRow("Acesso a arquivos", "Seletor Android • SAF", "ATIVO")
-                    EngineRow("Motion Engine", "Interpolação até 60 FPS", "EM PESQUISA")
-                    EngineRow("HDR Engine", "HDR passthrough / tone mapping", "PRÓXIMO")
-                    EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "PRÓXIMO")
+                    EngineRow("Motion Engine", "Interpolação de quadros", "NÃO IMPLEMENTADO")
+                    EngineRow("HDR Engine", "Leitura do HDR presente no arquivo", "DETECÇÃO")
+                    EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "NÃO IMPLEMENTADO")
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC142338)),
@@ -137,7 +138,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
                 Spacer(Modifier.width(10.dp))
                 Text("ABRIR VÍDEO", fontWeight = FontWeight.Bold)
             }
-            Text("0.2.1 • Reprodução nativa, acesso persistente e seleção de faixas.",
+            Text("0.3.0 • Reprodução nativa, diagnóstico de sinal e acesso persistente.",
                 color = Color(0xFF8796AA), fontSize = 11.sp)
         }
     }
@@ -147,6 +148,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
 private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
+    val deviceProfile = remember(context) { DeviceProfile.read(context) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val player = remember(uri, trackSelector) {
@@ -215,7 +217,7 @@ private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit
             Icon(Icons.Default.Tune, null, tint = Color(0xFF77D8FF))
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("DECODIFICAÇÃO NATIVA", color = Color.White, fontSize = 12.sp,
+                Text("DIAGNÓSTICO REAL DO SINAL", color = Color.White, fontSize = 12.sp,
                     fontWeight = FontWeight.Bold)
                 Text(stateLabel(playbackState), color = Color(0xFF9EADC0), fontSize = 11.sp)
                 Spacer(Modifier.height(6.dp))
