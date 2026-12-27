@@ -10,8 +10,8 @@ android {
         applicationId = "br.com.thsantz.cinemaflow"
         minSdk = 29
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.8.6"
+        versionCode = 18
+        versionName = "0.8.7"
     }
     buildFeatures { compose = true }
     compileOptions {
