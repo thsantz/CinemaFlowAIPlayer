@@ -308,6 +308,36 @@ private fun CinemaPlayer(
         player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(playbackSpeed))
     }
 
+    DisposableEffect(activity, player) {
+        val window = activity?.window
+        val wasKeepingScreenOn = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        fun updateScreenAwake() {
+            val shouldStayAwake = player.playWhenReady &&
+                player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED
+            if (shouldStayAwake) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else if (wasKeepingScreenOn != true) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        val wakeListener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) = updateScreenAwake()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateScreenAwake()
+            override fun onPlaybackStateChanged(playbackState: Int) = updateScreenAwake()
+        }
+        player.addListener(wakeListener)
+        updateScreenAwake()
+        onDispose {
+            player.removeListener(wakeListener)
+            if (wasKeepingScreenOn == true) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             private fun updateStreamInfo() {
