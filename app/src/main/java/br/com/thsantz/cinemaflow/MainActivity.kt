@@ -169,7 +169,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 2.4.sp, color = Color.White)
-                    Text("AI CINEMA PLAYER  /  0.8.2", color = cyan, fontSize = 10.sp,
+                    Text("AI CINEMA PLAYER  /  0.8.5", color = cyan, fontSize = 10.sp,
                         fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 }
                 Surface(color = Color(0x332CE0E8), shape = RoundedCornerShape(50),
