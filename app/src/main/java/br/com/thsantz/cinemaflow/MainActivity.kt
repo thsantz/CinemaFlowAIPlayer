@@ -498,7 +498,25 @@ private fun CinemaPlayer(
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 updateStreamInfo()
-                DiagnosticsLogger.record("TRACKS", "tracks changed; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; audio=${player.audioFormat?.sampleMimeType}")
+                val trackDetails = tracks.groups.joinToString(separator = " || ") { group ->
+                    val kind = when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> "VIDEO"
+                        C.TRACK_TYPE_AUDIO -> "AUDIO"
+                        C.TRACK_TYPE_TEXT -> "TEXT"
+                        else -> "TYPE_${group.type}"
+                    }
+                    val entries = (0 until group.length).joinToString(";") { index ->
+                        val format = group.getTrackFormat(index)
+                        val selected = group.isTrackSelected(index)
+                        val supported = group.isTrackSupported(index)
+                        "${if (selected) "*" else ""}${format.language ?: "und"}:${format.sampleMimeType ?: format.codecs ?: "unknown"}:${format.channelCount}ch:${if (supported) "supported" else "unsupported"}"
+                    }
+                    "$kind[$entries]"
+                }
+                DiagnosticsLogger.record(
+                    "TRACKS",
+                    "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
+                )
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateStreamInfo() }
             override fun onPlayerError(error: PlaybackException) {
