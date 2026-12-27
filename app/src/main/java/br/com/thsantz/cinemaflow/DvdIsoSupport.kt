@@ -47,7 +47,7 @@ internal object DvdIsoSupport {
             val entries = reader.entries().filter { !it.isDirectory }
             val parts = entries.mapNotNull { entry ->
                 val match = Regex("(?:^|/)VIDEO_TS/VTS_(\\d{2})_(\\d)\\.VOB$", RegexOption.IGNORE_CASE)
-                    .find(entry.name.replace('\\\\', '/'))
+                    .find(entry.name.replace('\\', '/'))
                 val title = match?.groupValues?.get(1)?.toIntOrNull()
                 val part = match?.groupValues?.get(2)?.toIntOrNull()
                 if (title != null && part != null && part in 1..9) Triple(title, part, entry) else null
