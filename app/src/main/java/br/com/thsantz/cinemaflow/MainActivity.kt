@@ -321,21 +321,6 @@ private fun CinemaPlayer(
     val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
     var exportStatus by remember { mutableStateOf("") }
     var exportBusy by remember { mutableStateOf(false) }
-    val sdrOutputPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { outputUri ->
-        if (outputUri != null) {
-            player.pause()
-            exportBusy = true
-            HdrSdrExport.start(context, uri, outputUri,
-                onStatus = { exportStatus = it },
-                onFinished = { success, message ->
-                    exportBusy = false
-                    exportStatus = message
-                    DiagnosticsLogger.record("HDR_SDR_EXPORT_FINISHED", "success=$success; message=$message")
-                })
-        } else {
-            exportStatus = "Exportação cancelada."
-        }
-    }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
@@ -409,6 +394,21 @@ private fun CinemaPlayer(
     }
     val player = playback.first
     val smoothMotion = playback.second
+    val sdrOutputPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { outputUri ->
+        if (outputUri != null) {
+            player.pause()
+            exportBusy = true
+            HdrSdrExport.start(context, uri, outputUri,
+                onStatus = { exportStatus = it },
+                onFinished = { success, message ->
+                    exportBusy = false
+                    exportStatus = message
+                    DiagnosticsLogger.record("HDR_SDR_EXPORT_FINISHED", "success=$success; message=$message")
+                })
+        } else {
+            exportStatus = "Exportação cancelada."
+        }
+    }
     val motionStatus by smoothMotion.status.collectAsState()
 
     LaunchedEffect(motionStatus) {
