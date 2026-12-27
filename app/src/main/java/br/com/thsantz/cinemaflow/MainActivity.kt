@@ -68,14 +68,11 @@ class MainActivity : ComponentActivity() {
         DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
-        // Request HDR window color mode only when the physical display advertises HDR10.
+        // Keep the player window in the standard SDR color mode. Do not request HDR output.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.colorMode = if (HdrDisplayCapabilities.read(this).hdr10Supported) {
-                ActivityInfo.COLOR_MODE_HDR
-            } else {
-                ActivityInfo.COLOR_MODE_DEFAULT
-            }
+            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
         }
+        DiagnosticsLogger.record("DISPLAY_MODE", "windowColorMode=DEFAULT; appDoesNotRequestHdrOutput=true")
         setContent { CinemaFlowApp() }
     }
 
@@ -134,9 +131,7 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            CinemaPlayer(uri = videoUri!!, motionEnabled = motionEnabled, motionSupported = motionSupported,
-                motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
-                onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
+            LibVlcCinemaPlayer(uri = videoUri!!, onBack = { videoUri = null },
                 onError = { errorMessage = it; videoUri = null })
         }
     }
@@ -204,7 +199,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FeatureChip("HDR", cyan)
                             FeatureChip("GPU MOTION", violet)
-                            FeatureChip("MEDIA3", amber)
+                            FeatureChip("LIBVLC", amber)
                         }
                         Spacer(Modifier.height(2.dp))
                         Button(
@@ -251,7 +246,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    EngineRow("Playback Engine", "Media3 • ExoPlayer • MediaCodec", "ATIVO")
+                    EngineRow("Playback Engine", "LibVLC • software audio decode • PCM", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS",
                         if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
