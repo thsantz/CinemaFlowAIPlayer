@@ -369,7 +369,7 @@ private fun CinemaPlayer(
     LaunchedEffect(stereoCompatibility) {
         val params = trackSelector.buildUponParameters()
         if (stereoCompatibility) params.setMaxAudioChannelCount(2)
-        else params.clearMaxAudioChannelCount()
+        else params.setMaxAudioChannelCount(8)
         trackSelector.parameters = params.build()
         DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
     }
