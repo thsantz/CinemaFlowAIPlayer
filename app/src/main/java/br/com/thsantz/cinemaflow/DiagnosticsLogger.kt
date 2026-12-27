@@ -39,6 +39,7 @@ object DiagnosticsLogger {
             }
             initialized = true
             AudioOutputDiagnostics.record(context.applicationContext)
+            AudioCodecCompatibility.record()
         }
     }
 
