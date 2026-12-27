@@ -381,7 +381,6 @@ private fun CinemaPlayer(
     val playback = remember(uri, trackSelector) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
         val motion = SmoothMotion.install(
             builtPlayer, context,
