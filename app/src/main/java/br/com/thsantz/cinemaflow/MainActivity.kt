@@ -375,7 +375,7 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
     }
 
-    val playback = remember(uri, trackSelector, motionTargetFps) {
+    val playback = remember(uri, trackSelector) {
         val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
         val motion = SmoothMotion.install(
@@ -430,6 +430,25 @@ private fun CinemaPlayer(
 
     LaunchedEffect(motionEnabled, motionSupported) {
         smoothMotion.enabled = motionEnabled && motionSupported
+        DiagnosticsLogger.record("MOTION_SETTING", "enabled=" + (motionEnabled && motionSupported) + "; supported=" + motionSupported)
+    }
+
+    LaunchedEffect(motionTargetFps) {
+        smoothMotion.maxFps = motionTargetFps
+        DiagnosticsLogger.record("MOTION_TARGET", "maxFps=" + motionTargetFps)
+    }
+
+    LaunchedEffect(player, smoothMotion, motionStatus) {
+        DiagnosticsLogger.record("MOTION_DIAGNOSIS", SmoothMotion.diagnose(context))
+        val c = smoothMotion.control
+        val counters = "status=" + motionStatusLabel(motionStatus) +
+            "; supported=" + smoothMotion.isSupported + "; active=" + c.active +
+            "; engine=" + c.engine + "; sourceFps=" + c.sourceFps +
+            "; outputFps=" + c.outputFps + "; targetFps=" + c.targetFps +
+            "; synthesized=" + c.synthesized + "; emitted=" + c.emitted +
+            "; pairs=" + c.pairs + "; unmatched=" + c.unmatchedPercent +
+            "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported
+        DiagnosticsLogger.record("MOTION_GPU_COUNTERS", counters)
     }
     LaunchedEffect(player) {
         while (true) {
@@ -731,7 +750,7 @@ private fun CinemaPlayer(
                                 Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
                             }
                             DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                                listOf(48, 60, 90, 120).forEach { fps ->
+                                listOf(60, 90, 120).forEach { fps ->
                                     DropdownMenuItem(
                                         text = { Text("${fps} FPS") },
                                         onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
