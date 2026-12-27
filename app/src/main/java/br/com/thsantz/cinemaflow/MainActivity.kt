@@ -1,16 +1,22 @@
 package br.com.thsantz.cinemaflow
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -18,66 +24,163 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { CinemaFlowHome() }
+        window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
+        window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
+        setContent { CinemaFlowApp() }
     }
 }
 
 @Composable
-private fun CinemaFlowHome() {
-    val bg = Color(0xFF080D16)
+private fun CinemaFlowApp() {
+    var videoUri by remember { mutableStateOf<Uri?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            videoUri = uri
+            errorMessage = null
+        }
+    }
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFF77D8FF),
-        secondary = Color(0xFFB5A1FF),
-        background = bg,
-        surface = Color(0xFF121B2A)
+        primary = Color(0xFF77D8FF), secondary = Color(0xFFB5A1FF),
+        background = Color(0xFF080D16), surface = Color(0xFF121B2A)
     )) {
-        Box(Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFF172A43), bg, Color(0xFF080D16)))
-        )) {
-            Column(
-                Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 24.dp, vertical = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Movie, null, tint = Color(0xFF77D8FF), modifier = Modifier.size(34.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                        Text("AI PLAYER  •  0.1.0", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
+        if (videoUri == null) {
+            HomeScreen(
+                onOpen = { picker.launch(arrayOf("video/*")) },
+                errorMessage = errorMessage
+            )
+        } else {
+            BackHandler { videoUri = null }
+            CinemaPlayer(uri = videoUri!!, onBack = { videoUri = null },
+                onError = { errorMessage = it; videoUri = null })
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
+    val bg = Color(0xFF080D16)
+    Box(Modifier.fillMaxSize().background(
+        Brush.verticalGradient(listOf(Color(0xFF172A43), bg, Color(0xFF080D16)))
+    )) {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Movie, null, tint = Color(0xFF77D8FF), modifier = Modifier.size(34.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                    Text("AI PLAYER  •  0.2.0", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Sua sala de cinema.", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Text("Abra seus vídeos e reproduza com o mecanismo Media3, usando a decodificação disponível no aparelho.",
+                color = Color(0xFFB7C4D6), fontSize = 14.sp)
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC142338)),
+                shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                    Text("CINEMA ENGINE", color = Color(0xFF77D8FF), fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    EngineRow("Playback Engine", "Media3 / ExoPlayer / MediaCodec", "ATIVO")
+                    EngineRow("Acesso a arquivos", "Seletor Android • SAF", "ATIVO")
+                    EngineRow("Motion Engine", "Interpolação até 60 FPS", "EM PESQUISA")
+                    EngineRow("HDR Engine", "HDR passthrough / tone mapping", "PRÓXIMO")
+                    EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "PRÓXIMO")
+                }
+            }
+            if (errorMessage != null) {
+                Text(errorMessage, color = Color(0xFFFF9B9B), fontSize = 12.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().height(58.dp),
+                shape = RoundedCornerShape(18.dp)) {
+                Icon(Icons.Default.FolderOpen, null)
+                Spacer(Modifier.width(10.dp))
+                Text("ABRIR VÍDEO", fontWeight = FontWeight.Bold)
+            }
+            Text("0.2.0 • Primeiro player funcional. Recursos avançados serão ativados após validação.",
+                color = Color(0xFF8796AA), fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
+    val player = remember(uri) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(uri))
+            playWhenReady = true
+            prepare()
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) { playbackState = state }
+                override fun onPlayerError(error: PlaybackException) {
+                    onError("Não foi possível reproduzir este arquivo: ${error.errorCodeName}")
+                }
+            })
+        }
+    }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
+        .navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("VOLTAR") }
+            Spacer(Modifier.weight(1f))
+            Text("CINEMAFLOW PLAYER", color = Color(0xFF77D8FF), fontSize = 12.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        this.player = player
+                        useController = true
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("Sua sala de cinema.", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Text("Reprodução inteligente, imagem de alta qualidade e processamento adaptativo.",
-                    color = Color(0xFFB7C4D6), fontSize = 14.sp)
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xCC142338)),
-                    shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("MOTORES DE IMAGEM", color = Color(0xFF77D8FF), fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                        EngineRow("Playback Engine", "Media3 / MediaCodec", "Base inicial")
-                        EngineRow("Motion Engine", "Interpolação de quadros", "Planejado")
-                        EngineRow("HDR Engine", "Tone mapping e saída HDR", "Planejado")
-                        EngineRow("Cinema AI", "Ruído, textura e nitidez", "Planejado")
-                        EngineRow("Device Engine", "GPU, codec e temperatura", "Planejado")
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = { /* SAF picker is the next implementation milestone */ },
-                    modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(18.dp)) {
-                    Icon(Icons.Default.FolderOpen, null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("ABRIR VÍDEO", fontWeight = FontWeight.Bold)
-                }
-                Text("Estrutura inicial: reprodução e processamento avançado ainda em implementação.",
-                    color = Color(0xFF8796AA), fontSize = 11.sp)
+                },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            )
+        }
+        Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Tune, null, tint = Color(0xFF77D8FF))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("DECODIFICAÇÃO NATIVA", color = Color.White, fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold)
+                Text(stateLabel(playbackState), color = Color(0xFF9EADC0), fontSize = 11.sp)
             }
         }
     }
+}
+
+private fun stateLabel(state: Int): String = when (state) {
+    Player.STATE_BUFFERING -> "Carregando vídeo…"
+    Player.STATE_READY -> "Pronto • reprodução ativa"
+    Player.STATE_ENDED -> "Reprodução concluída"
+    else -> "Preparando mecanismo de reprodução…"
 }
 
 @Composable
@@ -87,6 +190,7 @@ private fun EngineRow(title: String, subtitle: String, state: String) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = Color(0xFF9EADC0), fontSize = 12.sp)
         }
-        Text(state, color = Color(0xFF77D8FF), fontSize = 11.sp)
+        Text(state, color = Color(0xFF77D8FF), fontSize = 10.sp,
+            fontWeight = FontWeight.Bold)
     }
 }
