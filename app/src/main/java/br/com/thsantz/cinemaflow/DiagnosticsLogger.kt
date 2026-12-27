@@ -44,7 +44,7 @@ object DiagnosticsLogger {
             // Capture the interpolation engine's own GL/decoder/governor logs in the
             // persistent report as well as logcat; this exposes why frames are not synthesized.
             SmoothMotionLog.logger = SmoothMotionLogger { priority, tag, message, error ->
-                val logText = if (error == null) message else message + "\\n" + Log.getStackTraceString(error)
+                val logText = if (error == null) message else message + "\n" + Log.getStackTraceString(error)
                 Log.println(priority, tag, logText)
                 record("MOTION_ENGINE_LOG", "priority=$priority; tag=$tag; $logText")
             }
