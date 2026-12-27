@@ -122,7 +122,7 @@ private fun CinemaFlowApp() {
                         DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${MimeTypes.VIDEO_PS}")
                         errorMessage = null
                     } else {
-                        val isVob = displayName.endsWith(".vob") || displayName.endsWith(".mpg") || displayName.endsWith(".mpeg")
+                        val isVob = DvdIsoSupport.isMpegProgramStream(context, uri, displayName, mime)
                         videoMimeType = if (isVob) MimeTypes.VIDEO_PS else null
                         DiagnosticsLogger.record("MEDIA_OPEN", "kind=${if (isVob) "MPEG_PS" else "AUTO"}; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${videoMimeType ?: "auto"}")
                         videoUri = uri
