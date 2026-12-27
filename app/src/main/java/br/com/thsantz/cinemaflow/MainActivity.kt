@@ -96,7 +96,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text("CINEMAFLOW", fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                    Text("AI PLAYER  •  0.2.0", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
+                    Text("AI PLAYER  •  0.2.1", color = Color.LightGray, fontSize = 11.sp, letterSpacing = 1.5.sp)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -137,7 +137,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?) {
                 Spacer(Modifier.width(10.dp))
                 Text("ABRIR VÍDEO", fontWeight = FontWeight.Bold)
             }
-            Text("0.2.0 • Primeiro player funcional. Recursos avançados serão ativados após validação.",
+            Text("0.2.1 • Reprodução nativa, acesso persistente e seleção de faixas.",
                 color = Color(0xFF8796AA), fontSize = 11.sp)
         }
     }
@@ -148,21 +148,44 @@ private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit
     val context = LocalContext.current
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
+    var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val player = remember(uri, trackSelector) {
         ExoPlayer.Builder(context).setTrackSelector(trackSelector).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
             playWhenReady = true
             prepare()
             addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) { playbackState = state }
-                override fun onPlayerError(error: PlaybackException) {
-                    onError("Não foi possível reproduzir este arquivo: ${error.errorCodeName}")
-                }
+
             })
         }
     }
     DisposableEffect(player) {
-        onDispose { player.release() }
+        val listener = object : Player.Listener {
+            private fun updateStreamInfo() {
+                val video = player.videoFormat
+                val audio = player.audioFormat
+                val videoText = if (video != null && video.width > 0 && video.height > 0) {
+                    val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
+                    video.width.toString() + "×" + video.height + fps + " • " + (video.sampleMimeType ?: "vídeo")
+                } else "Vídeo: aguardando formato"
+                val audioText = audio?.let {
+                    val channels = if (it.channelCount > 0) " • " + it.channelCount + " canais" else ""
+                    (it.sampleMimeType ?: "áudio") + channels
+                } ?: "Áudio: aguardando faixa"
+                streamInfo = videoText + "\n" + audioText
+            }
+            override fun onPlaybackStateChanged(state: Int) { playbackState = state }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { updateStreamInfo() }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateStreamInfo() }
+            override fun onPlayerError(error: PlaybackException) {
+                onError("Não foi possível reproduzir este arquivo: " + error.errorCodeName)
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
     }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
         .navigationBarsPadding()) {
@@ -195,6 +218,8 @@ private fun CinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit
                 Text("DECODIFICAÇÃO NATIVA", color = Color.White, fontSize = 12.sp,
                     fontWeight = FontWeight.Bold)
                 Text(stateLabel(playbackState), color = Color(0xFF9EADC0), fontSize = 11.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
     }
