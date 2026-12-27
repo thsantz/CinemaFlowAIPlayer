@@ -96,7 +96,7 @@ private fun CinemaFlowApp() {
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
-    var motionTargetFps by remember { mutableIntStateOf(60) }
+    var motionTargetFps by remember { mutableIntStateOf(120) }
     val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -458,17 +458,20 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MOTION_TARGET", "maxFps=" + motionTargetFps)
     }
 
-    LaunchedEffect(player, smoothMotion, motionStatus) {
+    LaunchedEffect(player, smoothMotion) {
         DiagnosticsLogger.record("MOTION_DIAGNOSIS", SmoothMotion.diagnose(context))
-        val c = smoothMotion.control
-        val counters = "status=" + motionStatusLabel(motionStatus) +
-            "; supported=" + smoothMotion.isSupported + "; active=" + c.active +
-            "; engine=" + c.engine + "; sourceFps=" + c.sourceFps +
-            "; outputFps=" + c.outputFps + "; targetFps=" + c.targetFps +
-            "; synthesized=" + c.synthesized + "; emitted=" + c.emitted +
-            "; pairs=" + c.pairs + "; unmatched=" + c.unmatchedPercent +
-            "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported
-        DiagnosticsLogger.record("MOTION_GPU_COUNTERS", counters)
+        while (true) {
+            val c = smoothMotion.control
+            val counters = "status=" + motionStatusLabel(smoothMotion.status.value) +
+                "; supported=" + smoothMotion.isSupported + "; active=" + c.active +
+                "; engine=" + c.engine + "; sourceFps=" + c.sourceFps +
+                "; outputFps=" + c.outputFps + "; targetFps=" + c.targetFps +
+                "; synthesized=" + c.synthesized + "; emitted=" + c.emitted +
+                "; pairs=" + c.pairs + "; unmatched=" + c.unmatchedPercent +
+                "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported
+            DiagnosticsLogger.record("MOTION_GPU_COUNTERS", counters)
+            delay(5_000)
+        }
     }
     LaunchedEffect(player) {
         while (true) {
