@@ -26,7 +26,7 @@ object DiagnosticsLogger {
             if (initialized) return
             logFile = File(context.applicationContext.filesDir, FILE_NAME)
             appendLocked("SYSTEM", "Diagnostics initialized")
-            appendLocked("DEVICE", "manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; device=${Build.DEVICE}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; app=${BuildConfig.VERSION_NAME}")
+            appendLocked("DEVICE", "manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; device=${Build.DEVICE}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; app=${appVersion(context)}")
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 runCatching {
@@ -54,7 +54,7 @@ object DiagnosticsLogger {
         buildString {
             appendLine("CINEMAFLOW AI PLAYER — RELATÓRIO DE DIAGNÓSTICO")
             appendLine("Gerado: ${timestamp()}")
-            appendLine("Versão: ${BuildConfig.VERSION_NAME}")
+            appendLine("Versão: ${appVersion(context)}")
             appendLine("Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("O relatório pode conter caminhos locais de arquivos e detalhes técnicos. Revise antes de compartilhar.")
@@ -84,6 +84,9 @@ object DiagnosticsLogger {
             logFile.appendText("[${timestamp()}] [$event] ${details.replace("\u0000", "")}\n")
         }
     }
+
+    private fun appVersion(context: Context): String =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "desconhecida"
 
     private fun timestamp(): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.US).format(Date())
