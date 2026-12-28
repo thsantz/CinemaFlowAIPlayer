@@ -1,6 +1,7 @@
 package br.com.thsantz.cinemaflow
 
 import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -30,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -47,6 +50,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var buffering by remember { mutableStateOf(true) }
     var positionMs by remember(uri) { mutableLongStateOf(0L) }
     var durationMs by remember(uri) { mutableLongStateOf(0L) }
+    var metadataDurationMs by remember(uri) { mutableLongStateOf(0L) }
     var seekValue by remember(uri) { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Iniciando mecanismo alternativo…") }
@@ -59,10 +63,36 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1000", "--network-caching=1500"))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
+    var openStarted by remember(mediaPlayer, uri) { mutableStateOf(false) }
     val isoDescriptor = remember(uri) { AtomicReference<ParcelFileDescriptor?>(null) }
 
     DisposableEffect(uri) {
         onDispose { runCatching { isoDescriptor.getAndSet(null)?.close() } }
+    }
+
+    LaunchedEffect(uri, isoMode) {
+        if (!isoMode) {
+            val extractedDuration = withContext(Dispatchers.IO) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                        retriever.setDataSource(descriptor.fileDescriptor)
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                    }
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } ?: 0L
+            if (extractedDuration > 0L) {
+                metadataDurationMs = extractedDuration
+                durationMs = extractedDuration
+                DiagnosticsLogger.record("VOB_DURATION", "source=MediaMetadataRetriever; durationMs=$extractedDuration")
+            } else {
+                DiagnosticsLogger.record("VOB_DURATION", "source=MediaMetadataRetriever; duration=unavailable; fallback=LibVLC")
+            }
+        }
     }
 
     DisposableEffect(activity) {
@@ -102,8 +132,8 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     MediaPlayer.Event.EncounteredError -> {
                         buffering = false
                         status = "Falha no mecanismo LibVLC"
-                        DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError")
-                        onError("O mecanismo alternativo também não conseguiu abrir este arquivo. Consulte o relatório de diagnóstico.")
+                        DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError; isoMode=$isoMode")
+                        onError(if (isoMode) "O LibVLC não conseguiu montar este DVD ISO. A leitura direta ainda falhou; o diagnóstico foi registrado." else "O mecanismo alternativo também não conseguiu abrir este arquivo. Consulte o relatório de diagnóstico.")
                     }
                 }
             }
@@ -122,6 +152,8 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
 
     LaunchedEffect(mediaPlayer, videoLayout, uri, isoMode) {
         val layout = videoLayout ?: return@LaunchedEffect
+        if (openStarted) return@LaunchedEffect
+        openStarted = true
         var descriptor: ParcelFileDescriptor? = null
         try {
             // Attach exactly once for this MediaPlayer/layout pair. Calling attachViews()
@@ -163,7 +195,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             mediaPlayer.play()
             DiagnosticsLogger.record(
                 "LIBVLC_OPEN",
-                "uri=$uri; isoMode=$isoMode; directRead=true; videoLayoutAttached=true; input=${if (isoMode) "dvdnav-fd-path" else "mpeg-ps-fd"}"
+                "uri=$uri; isoMode=$isoMode; directRead=true; videoLayoutAttached=true; input=${if (isoMode) "dvdnav-fd-path" else "mpeg-ps-fd"}; durationMetadataMs=$metadataDurationMs"
             )
         } catch (t: Throwable) {
             DiagnosticsLogger.record("LIBVLC_OPEN_ERROR", "uri=$uri; ${t.stackTraceToString()}")
@@ -174,7 +206,8 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     LaunchedEffect(mediaPlayer) {
         while (true) {
             runCatching {
-                val length = mediaPlayer.getLength().coerceAtLeast(0L)
+                val vlcLength = mediaPlayer.getLength().coerceAtLeast(0L)
+                val length = metadataDurationMs.takeIf { it > 0L } ?: vlcLength
                 val time = mediaPlayer.getTime().coerceAtLeast(0L)
                 durationMs = length
                 if (!scrubbing) {
