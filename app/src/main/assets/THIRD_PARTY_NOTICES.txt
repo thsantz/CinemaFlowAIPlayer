@@ -11,3 +11,10 @@ Media3 FFmpeg Audio Decoder
   https://repo1.maven.org/maven2/io/put/media3-ffmpeg-decoder/1.11.1+2/media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz
 
 The distributed AAR contains the FFmpeg LGPL text, build manifest and third-party notices under META-INF/media3-ffmpeg-decoder/.
+
+LibVLC for Android 3.7.8
+Copyright (C) VideoLAN and VLC authors.
+The LibVLC Android engine is licensed under the GNU Lesser General Public License, version 2.1 (LGPL-2.1-or-later).
+Source: https://code.videolan.org/videolan/libvlcjni
+License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+Artifact: org.videolan.android:libvlc-all:3.7.8 (Maven Central).
