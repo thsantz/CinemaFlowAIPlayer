@@ -564,7 +564,7 @@ private fun CinemaPlayer(
 
     LaunchedEffect(controlsVisible, settingsVisible, isPlaying, playbackState) {
         if (controlsVisible && isPlaying) {
-            delay(5000)
+            delay(10_000)
             controlsVisible = false
             settingsVisible = false
         }
@@ -743,7 +743,7 @@ private fun CinemaPlayer(
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
                 detectTapGestures {
-                    controlsVisible = !controlsVisible
+                    controlsVisible = true
                     if (!controlsVisible) settingsVisible = false
                 }
             }
