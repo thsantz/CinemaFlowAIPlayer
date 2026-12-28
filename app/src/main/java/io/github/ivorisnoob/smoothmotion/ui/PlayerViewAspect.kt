@@ -1,6 +1,7 @@
 package io.github.ivorisnoob.smoothmotion.ui
 
 import android.view.SurfaceView
+import br.com.thsantz.cinemaflow.R
 import android.view.View
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
