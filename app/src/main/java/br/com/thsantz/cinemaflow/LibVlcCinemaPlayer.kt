@@ -55,7 +55,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var audioMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
 
-    val libVlc = remember(context) {
+    val libVlc = remember(context, uri) {
         LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1000", "--network-caching=1500"))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
@@ -72,7 +72,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         onDispose { if (wasKeepingOn != true) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 
-    DisposableEffect(mediaPlayer, uri) {
+    DisposableEffect(mediaPlayer) {
         val listener = MediaPlayer.EventListener { event ->
             mainHandler.post {
                 when (event.type) {
@@ -120,45 +120,51 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         }
     }
 
-    LaunchedEffect(videoLayout, uri) {
+    LaunchedEffect(mediaPlayer, videoLayout, uri, isoMode) {
         val layout = videoLayout ?: return@LaunchedEffect
+        var descriptor: ParcelFileDescriptor? = null
         try {
-            // Compose may recreate AndroidView while the remembered LibVLC player survives.
-            // Always detach any previous VLCVideoLayout before binding the new surface.
-            runCatching { mediaPlayer.detachViews() }
-            mediaPlayer.attachViews(layout, null, true, false)
-            // Use LibVLC's native FileDescriptor input for SAF content:// URIs.
-            // Passing content:// directly to nativeNewFromLocation is not supported by
-            // every Android document provider and was throwing IllegalStateException.
-            val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+            // Attach exactly once for this MediaPlayer/layout pair. Calling attachViews()
+            // twice makes AWindow.setView() throw "Can't set view when already attached".
+            if (!mediaPlayer.vlcVout.areViewsAttached()) {
+                mediaPlayer.attachViews(layout, null, true, false)
+                DiagnosticsLogger.record("LIBVLC_SURFACE", "attached=true; uri=$uri")
+            }
+
+            descriptor = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: error("O provedor não disponibilizou acesso ao arquivo.")
-            val media = try {
-                // DVD navigation and MPEG-PS seeking both require a seekable source.
-                Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
-                isoDescriptor.set(descriptor)
-                DiagnosticsLogger.record(
-                    if (isoMode) "DVD_ISO_DIRECT" else "LIBVLC_FD_INPUT",
-                    "seekable=true; extraction=false; fd=" + descriptor.fd + "; isoMode=" + isoMode
-                )
-                Media(libVlc, descriptor.fileDescriptor)
-            } catch (t: Throwable) {
-                descriptor.close()
-                throw IllegalStateException(
-                    if (isoMode) "Não foi possível entregar o ISO diretamente ao LibVLC."
-                    else "Não foi possível entregar o arquivo ao LibVLC.",
-                    t
-                )
+            Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
+            isoDescriptor.set(descriptor)
+            val fdPath = "/proc/self/fd/${descriptor.fd}"
+            DiagnosticsLogger.record(
+                if (isoMode) "DVD_ISO_DIRECT" else "LIBVLC_FD_INPUT",
+                "seekable=true; extraction=false; fd=${descriptor.fd}; isoMode=$isoMode"
+            )
+
+            val media = if (isoMode) {
+                // dvdnav needs a device/path, not an FD-backed generic file demux.
+                // /proc/self/fd exposes the SAF descriptor without copying/extracting the ISO.
+                Media(libVlc, "dvdnav://$fdPath").apply {
+                    addOption(":dvdnav-menu")
+                    addOption(":dvdnav-caching=1000")
+                }
+            } else {
+                Media(libVlc, descriptor.fileDescriptor).apply {
+                    // SAF descriptors have no .VOB filename for automatic demux detection.
+                    addOption(":demux=ps")
+                    addOption(":file-caching=1000")
+                }
             }
             try {
-                if (isoMode) {
-                    // Let VLC's DVD demuxer inspect the ISO image from the seekable FD.
-                    media.addOption(":demux=dvdnav")
-                    media.addOption(":dvdnav-caching=1000")
-                }
                 mediaPlayer.setMedia(media)
-            } finally { media.release() }
+            } finally {
+                media.release()
+            }
             mediaPlayer.play()
-            DiagnosticsLogger.record("LIBVLC_OPEN", "uri=$uri; isoMode=$isoMode; directRead=$isoMode; videoLayoutAttached=true")
+            DiagnosticsLogger.record(
+                "LIBVLC_OPEN",
+                "uri=$uri; isoMode=$isoMode; directRead=true; videoLayoutAttached=true; input=${if (isoMode) "dvdnav-fd-path" else "mpeg-ps-fd"}"
+            )
         } catch (t: Throwable) {
             DiagnosticsLogger.record("LIBVLC_OPEN_ERROR", "uri=$uri; ${t.stackTraceToString()}")
             onError("Falha ao iniciar LibVLC: ${t.message ?: t.javaClass.simpleName}")
@@ -188,8 +194,6 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             factory = { viewContext -> VLCVideoLayout(viewContext).also { videoLayout = it } },
             modifier = Modifier.fillMaxSize(),
             onRelease = { view ->
-                // Release the native surface before Compose disposes/replaces its AndroidView.
-                runCatching { mediaPlayer.detachViews() }
                 if (videoLayout === view) videoLayout = null
             }
         )
