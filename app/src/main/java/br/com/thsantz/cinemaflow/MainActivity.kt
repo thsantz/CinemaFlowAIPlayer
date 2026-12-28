@@ -341,6 +341,10 @@ private fun CinemaPlayer(
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
+    if (mediaMimeType == MimeTypes.VIDEO_PS) {
+        LibVlcCinemaPlayer(uri = uri, onBack = onBack, onError = onError)
+        return
+    }
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
