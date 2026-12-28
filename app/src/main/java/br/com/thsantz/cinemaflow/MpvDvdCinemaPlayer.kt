@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -260,7 +259,7 @@ internal fun MpvDvdCinemaPlayer(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(factory = { view -> view.isClickable = true; view.setOnClickListener { controls = !controls }; surface }, modifier = Modifier.fillMaxSize())
+        AndroidView(factory = { surface.apply { isClickable = true; setOnClickListener { controls = !controls } } }, modifier = Modifier.fillMaxSize())
         if (!loaded) CircularProgressIndicator(
             Modifier.align(Alignment.Center).size(42.dp),
             color = Color(0xFF63E4F2), strokeWidth = 3.dp
