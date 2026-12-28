@@ -772,9 +772,7 @@ private fun CinemaPlayer(
                     Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text("Processamento de cor desativado para preservar as cores e a faixa dinâmica do arquivo.", color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
-                    if (isDvdIsoPlayback) {
-                        HorizontalDivider(color = Color(0x334D647E))
-                        Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
+                    Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(
