@@ -464,22 +464,13 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     }) { Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White) }
                     IconButton(
                         onClick = {
-                            val frameFile = File(context.cacheDir, "cinemaflow-frame-${System.currentTimeMillis()}.png")
-                            val captured = runCatching {
-                                mediaPlayer.takeSnapshot(frameFile.absolutePath, 0, 0)
-                            }.getOrDefault(false)
-                            if (captured) {
-                                saveFrameFileAsync(context, frameFile) { saved ->
-                                    Toast.makeText(
-                                        context,
-                                        if (saved) "Frame salvo em Imagens/CinemaFlow" else "Falha ao salvar o frame",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    DiagnosticsLogger.record("FRAME_CAPTURE", "backend=LibVLC; saved=$saved; iso=$isoMode")
-                                    frameFile.delete()
-                                }
-                            } else {
-                                Toast.makeText(context, "LibVLC não conseguiu capturar este frame", Toast.LENGTH_SHORT).show()
+                            captureVideoViewFrame(context, videoLayout) { saved ->
+                                Toast.makeText(
+                                    context,
+                                    if (saved) "Frame salvo em Imagens/CinemaFlow" else "Falha ao capturar o frame do LibVLC",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                DiagnosticsLogger.record("FRAME_CAPTURE", "backend=LibVLC; saved=$saved; iso=$isoMode")
                             }
                         },
                         modifier = Modifier.size(36.dp)
