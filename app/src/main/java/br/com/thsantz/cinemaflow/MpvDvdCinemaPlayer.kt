@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.SurfaceHolder
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -259,7 +260,27 @@ internal fun MpvDvdCinemaPlayer(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(factory = { surface.apply { isClickable = true; setOnClickListener { controls = !controls } } }, modifier = Modifier.fillMaxSize())
+        AndroidView(factory = {
+            surface.apply {
+                isClickable = true
+                setOnTouchListener { view, event ->
+                    if (isoMode && loaded && dvdNavigationVisible) {
+                        val nx = (event.x / view.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        val ny = (event.y / view.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                                engine?.command(arrayOf("discnav", "mouse-move", nx.toString(), ny.toString()))
+                            MotionEvent.ACTION_UP ->
+                                engine?.command(arrayOf("discnav", "mouse-click", nx.toString(), ny.toString()))
+                        }
+                        true
+                    } else {
+                        if (event.actionMasked == MotionEvent.ACTION_UP) controls = !controls
+                        true
+                    }
+                }
+            }
+        }, modifier = Modifier.fillMaxSize())
         if (!loaded) CircularProgressIndicator(
             Modifier.align(Alignment.Center).size(42.dp),
             color = Color(0xFF63E4F2), strokeWidth = 3.dp
@@ -315,7 +336,7 @@ internal fun MpvDvdCinemaPlayer(
                             Icon(Icons.Default.KeyboardArrowLeft, "DVD para esquerda", tint = Color.White)
                         }
                         IconButton(
-                            onClick = { engine?.command(arrayOf("discnav", "activate")) },
+                            onClick = { engine?.command(arrayOf("discnav", "select")) },
                             enabled = loaded,
                             modifier = Modifier.size(48.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
                         ) {
