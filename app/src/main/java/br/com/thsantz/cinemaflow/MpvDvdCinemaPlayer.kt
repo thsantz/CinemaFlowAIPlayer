@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.io.File
@@ -61,13 +62,23 @@ internal fun MpvDvdCinemaPlayer(
     var position by remember(uri) { mutableFloatStateOf(0f) }
     var duration by remember(uri) { mutableFloatStateOf(0f) }
     var status by remember(uri) { mutableStateOf("Preparando mpv DVD…") }
-    var controls by remember { mutableStateOf(true) }
+    var controls by remember { mutableStateOf(false) }
     var scrubbing by remember(uri) { mutableStateOf(false) }
     var audioMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
+
+    LaunchedEffect(controls, playing, loaded) {
+        if (controls && playing && loaded) {
+            delay(10_000)
+            controls = false
+            audioMenu = false
+            subtitleMenu = false
+            aspectMenu = false
+        }
+    }
 
     LaunchedEffect(uri, isoMode) {
         var opened: ParcelFileDescriptor? = null
@@ -264,7 +275,7 @@ internal fun MpvDvdCinemaPlayer(
             surface.apply {
                 isClickable = true
                 setOnTouchListener { view, event ->
-                    if (isoMode && loaded && dvdNavigationVisible) {
+                    if (controls && isoMode && loaded && dvdNavigationVisible) {
                         val nx = (event.x / view.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         val ny = (event.y / view.height.coerceAtLeast(1)).coerceIn(0f, 1f)
                         when (event.actionMasked) {
@@ -275,7 +286,7 @@ internal fun MpvDvdCinemaPlayer(
                         }
                         true
                     } else {
-                        if (event.actionMasked == MotionEvent.ACTION_UP) controls = !controls
+                        if (event.actionMasked == MotionEvent.ACTION_UP) controls = true
                         true
                     }
                 }
@@ -469,10 +480,6 @@ internal fun MpvDvdCinemaPlayer(
                         Text("OCULTAR", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-        } else {
-            TextButton(onClick = { controls = true }, modifier = Modifier.align(Alignment.Center)) {
-                Text("CONTROLES", color = Color.White)
             }
         }
     }
