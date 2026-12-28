@@ -64,7 +64,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var selectedAspect by remember(uri) { mutableStateOf("Original") }
 
     val libVlc = remember(context, uri) {
-        LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=350", "--network-caching=500"))
+        LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1500", "--network-caching=1000", "--avcodec-hw=any"))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
     var openStarted by remember(mediaPlayer, uri) { mutableStateOf(false) }
@@ -77,18 +77,9 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     LaunchedEffect(uri, isoMode) {
         if (!isoMode) {
             val probe = withContext(Dispatchers.IO) { probeMpegProgramStream(context, uri) }
-            val retrieverDuration = withContext(Dispatchers.IO) {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, uri)
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                } catch (_: Throwable) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            } ?: 0L
-            val selectedDuration = probe.durationMs.takeIf { it > 0L } ?: retrieverDuration
+            // PTS probe provides the MPEG-PS duration; avoid a second metadata pass
+            // through MediaMetadataRetriever, which delays opening large VOB files.
+            val selectedDuration = probe.durationMs
             if (selectedDuration > 0L) {
                 metadataDurationMs = selectedDuration
                 durationMs = selectedDuration
@@ -119,9 +110,19 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         val listener = MediaPlayer.EventListener { event ->
             mainHandler.post {
                 when (event.type) {
-                    MediaPlayer.Event.Opening, MediaPlayer.Event.Buffering -> {
+                    MediaPlayer.Event.Opening -> {
                         buffering = true
-                        status = "Carregando mídia…"
+                        status = "Abrindo mídia…"
+                    }
+                    MediaPlayer.Event.Buffering -> {
+                        // LibVLC also emits Buffering progress notifications while playing.
+                        // Do not cover a running VOB with an endless loading spinner.
+                        if (!playing) {
+                            buffering = true
+                            status = "Carregando mídia…"
+                        } else {
+                            buffering = false
+                        }
                     }
                     MediaPlayer.Event.Playing -> {
                         buffering = false
@@ -190,14 +191,17 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                 // dvdnav needs a device/path, not an FD-backed generic file demux.
                 // /proc/self/fd exposes the SAF descriptor without copying/extracting the ISO.
                 Media(libVlc, "dvdnav://$fdPath").apply {
-                    addOption(":dvdnav-menu")
-                    addOption(":dvdnav-caching=350")
+                    // Let dvdnav choose the first playable title. Forcing the menu can
+                    // fail on authored discs whose menu/navigation tables are unusual.
+                    addOption(":dvdnav-caching=1200")
+                    addOption(":file-caching=1200")
+                    addOption(":dvdnav-device=$fdPath")
                 }
             } else {
                 Media(libVlc, descriptor.fileDescriptor).apply {
                     // SAF descriptors have no .VOB filename for automatic demux detection.
                     addOption(":demux=ps")
-                    addOption(":file-caching=350")
+                    addOption(":file-caching=1500")
                 }
             }
             try {
@@ -397,7 +401,8 @@ private fun probeMpegProgramStream(context: android.content.Context, uri: Uri): 
                 }
                 return values
             }
-            val windowSize = 2 * 1024 * 1024
+            // Scan smaller windows at each end to reduce VOB startup overhead.
+            val windowSize = 512 * 1024
             val first = ptsValues(readWindow(0L, minOf(windowSize.toLong(), size).toInt()))
             val lastOffset = (size - windowSize).coerceAtLeast(0L)
             val last = ptsValues(readWindow(lastOffset, minOf(windowSize.toLong(), size).toInt()))
