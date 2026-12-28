@@ -120,7 +120,7 @@ public class SmoothMotion private constructor(
             pollNow()
         }
 
-    /** The output cap, [FrameInterpolationPolicy.MIN_TARGET_FPS] (60) to [FrameInterpolationPolicy.MAX_TARGET_FPS] (120). */
+    /** The output cap, [FrameInterpolationPolicy.MIN_TARGET_FPS] (48) to [FrameInterpolationPolicy.MAX_TARGET_FPS] (120). */
     public var maxFps: Int = SmoothMotionConfig.checkedMaxFps(config.maxFps)
         set(value) {
             field = SmoothMotionConfig.checkedMaxFps(value)
