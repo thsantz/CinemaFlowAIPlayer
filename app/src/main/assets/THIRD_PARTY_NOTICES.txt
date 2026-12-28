@@ -23,3 +23,11 @@ SmoothMotion Android frame interpolation engine (vendored and modified)
 - Original project: https://github.com/Ivorisnoob/smoothmotion-android
 - License: Apache License 2.0; see LICENSE-SMOOTHMOTION-APACHE-2.0.txt.
 - Modifications in CinemaFlow: HDR interpolation remains enabled using high-precision FP16 textures; Dolby Vision Profile 8 is not blocked by the HDR governor; reference textures preserve HDR precision.
+
+
+libmpv DVD-enabled Android build
+- Component: libmpv / mpv with libdvdnav and libdvdread (PEK-TV Android AAR)
+- Source repository: https://github.com/Pek-Industries/PEK-TV
+- Pinned source commit: 0e668c18cd4f52910aa232086e7c075a30fb5b4f
+- Binary artifact: android/app/libs/libmpv-release.aar (downloaded by Gradle and verified against its Git blob SHA-1)
+- mpv/libmpv licensing and bundled dependency notices are provided by the upstream project; see PEK-TV repository and its build sources.
