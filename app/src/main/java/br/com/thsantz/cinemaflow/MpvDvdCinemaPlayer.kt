@@ -300,9 +300,9 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
                         mpv.setOptionString("hwdec", "mediacodec-copy")
-                        // BWDIF is applied only to frames marked interlaced; send_frame
-                        // preserves the source frame rate and avoids doubling the workload.
-                        mpv.setOptionString("vf", "lavfi=[bwdif=mode=send_frame:parity=auto:deint=interlaced]")
+                        // BWDIF outputs one progressive frame per field: NTSC DVD 29.97i
+                        // becomes ~59.94p and PAL 25i becomes 50p. Progressive frames pass through.
+                        mpv.setOptionString("vf", "lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
