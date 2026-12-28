@@ -128,7 +128,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.attachSurface(holder.surface)
                         engine = mpv
-                        val input = if (isoMode) "dvd://longest" else path
+                        val input = if (isoMode) "dvd://" else path
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
                         DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; directFd=true")
