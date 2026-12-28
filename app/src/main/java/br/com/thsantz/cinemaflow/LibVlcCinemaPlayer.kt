@@ -58,6 +58,8 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var subtitleTracks by remember(uri) { mutableStateOf<List<MediaPlayer.TrackDescription>>(emptyList()) }
     var audioMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
+    var aspectMenu by remember { mutableStateOf(false) }
+    var selectedAspect by remember(uri) { mutableStateOf("Original") }
 
     val libVlc = remember(context, uri) {
         LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1000", "--network-caching=1500"))
@@ -176,7 +178,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             val media = if (isoMode) {
                 // dvdnav needs a device/path, not an FD-backed generic file demux.
                 // /proc/self/fd exposes the SAF descriptor without copying/extracting the ISO.
-                Media(libVlc, "dvdnav://$fdPath").apply {
+                Media(libVlc, "dvd://$fdPath").apply {
                     addOption(":dvdnav-menu")
                     addOption(":dvdnav-caching=1000")
                 }
@@ -195,7 +197,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             mediaPlayer.play()
             DiagnosticsLogger.record(
                 "LIBVLC_OPEN",
-                "uri=$uri; isoMode=$isoMode; directRead=true; videoLayoutAttached=true; input=${if (isoMode) "dvdnav-fd-path" else "mpeg-ps-fd"}; durationMetadataMs=$metadataDurationMs"
+                "uri=$uri; isoMode=$isoMode; directRead=true; videoLayoutAttached=true; input=${if (isoMode) "dvd-fd-path" else "mpeg-ps-fd"}; durationMetadataMs=$metadataDurationMs"
             )
         } catch (t: Throwable) {
             DiagnosticsLogger.record("LIBVLC_OPEN_ERROR", "uri=$uri; ${t.stackTraceToString()}")
@@ -271,6 +273,25 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                             DropdownMenuItem(
                                 text = { Text(track.name ?: "Legenda ${track.id}") },
                                 onClick = { mediaPlayer.setSpuTrack(track.id); subtitleMenu = false }
+                            )
+                        }
+                    }
+                }
+                Box {
+                    TextButton(onClick = { aspectMenu = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        Text("TELA: ${selectedAspect.uppercase(java.util.Locale.ROOT)}",
+                            color = Color.White, fontSize = 9.sp)
+                    }
+                    DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
+                        listOf("Original", "16:9", "4:3", "2.35:1").forEach { ratio ->
+                            DropdownMenuItem(
+                                text = { Text(ratio) },
+                                onClick = {
+                                    mediaPlayer.setAspectRatio(if (ratio == "Original") null else ratio)
+                                    selectedAspect = ratio
+                                    aspectMenu = false
+                                    DiagnosticsLogger.record("LIBVLC_ASPECT_RATIO", "ratio=$ratio")
+                                }
                             )
                         }
                     }
