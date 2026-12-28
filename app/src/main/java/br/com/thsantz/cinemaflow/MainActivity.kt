@@ -48,20 +48,13 @@ import androidx.media3.common.C
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import io.github.ivorisnoob.smoothmotion.media3.FrameInterpolationStatus
-import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
-import io.github.ivorisnoob.smoothmotion.media3.SmoothMotionConfig
-import io.github.ivorisnoob.smoothmotion.ui.bindSmoothMotion
-import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.effect.Presentation
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
@@ -107,9 +100,6 @@ private fun CinemaFlowApp() {
     var videoMimeType by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var motionEnabled by remember { mutableStateOf(true) }
-    var motionTargetFps by remember { mutableIntStateOf(48) }
-    val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -150,7 +140,6 @@ private fun CinemaFlowApp() {
             HomeScreen(
                 onOpen = { picker.launch(arrayOf("*/*")) },
                 errorMessage = errorMessage,
-                motionSupported = motionSupported,
                 onCopyDiagnostics = {
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("CinemaFlow diagnostics", DiagnosticsLogger.report(context)))
@@ -166,16 +155,14 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, motionEnabled = motionEnabled, motionSupported = motionSupported,
-                motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
-                onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
+            CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, onBack = { videoUri = null },
                 onError = { errorMessage = it; videoUri = null })
         }
     }
 }
 
 @Composable
-private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupported: Boolean, onCopyDiagnostics: () -> Unit, onShareDiagnostics: () -> Unit) {
+private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, onCopyDiagnostics: () -> Unit, onShareDiagnostics: () -> Unit) {
     val context = LocalContext.current
     val profile = remember { DeviceProfile.read(context) }
     val cyan = Color(0xFF63E4F2)
@@ -235,7 +222,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                             color = Color(0xFFD0D9E8), fontSize = 13.sp, lineHeight = 19.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FeatureChip("HDR", cyan)
-                            FeatureChip("GPU MOTION", violet)
+                            FeatureChip("CODEC FALLBACK", violet)
                             FeatureChip("MEDIA3", amber)
                         }
                         Spacer(Modifier.height(2.dp))
@@ -285,8 +272,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     EngineRow("Playback Engine", "Media3 • ExoPlayer • MediaCodec", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
-                    EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS",
-                        if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
+                    EngineRow("Audio Engine", "MediaCodec + FFmpeg audio decoders", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("HDR Engine", "Leitura HDR da tela e do fluxo • conversor em desenvolvimento", if (HdrDisplayCapabilities.read(context).hdr10Supported) "TELA HDR10" else "TELA SDR")
                     HorizontalDivider(color = Color(0x223C5878))
@@ -339,11 +325,6 @@ private fun FeatureChip(label: String, tint: Color) {
 private fun CinemaPlayer(
     uri: Uri,
     mediaMimeType: String?,
-    motionEnabled: Boolean,
-    motionSupported: Boolean,
-    motionTargetFps: Int,
-    onMotionTargetFpsChange: (Int) -> Unit,
-    onMotionEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
@@ -376,7 +357,6 @@ private fun CinemaPlayer(
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
-    var fpsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
     var currentPosition by remember(uri) { mutableLongStateOf(0L) }
@@ -421,18 +401,8 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
     }
 
-    val playback = remember(uri, trackSelector, dvdUpscaleHeight, dolbyVisionEnabled) {
-        // The Dolby Vision decoder path is user-selectable. When disabled, Media3
-        // falls back to a compatible HEVC base layer where the stream provides one.
-        val dvDisabledCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
-            if (!dolbyVisionEnabled && mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
-                emptyList()
-            } else {
-                MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
-            }
-        }
+    val player = remember(uri, trackSelector, dvdUpscaleHeight) {
         val renderersFactory = DefaultRenderersFactory(context)
-            .setMediaCodecSelector(dvDisabledCodecSelector)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         val builtPlayer = ExoPlayer.Builder(context)
@@ -442,14 +412,7 @@ private fun CinemaPlayer(
         builtPlayer.setHandleAudioBecomingNoisy(true)
         builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
         builtPlayer.volume = 1f
-        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=${if (dolbyVisionEnabled) "ENABLED" else "DISABLED"}; compatible DV fallback when disabled; extensionRenderers=prefer; audioFocus=managed")
-        val motion = SmoothMotion.install(
-            builtPlayer, context,
-            SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
-            otherEffects = buildList {
-                if (isDvdIsoPlayback && dvdUpscaleHeight > 0) add(Presentation.createForHeight(dvdUpscaleHeight))
-            }
-        )
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         val mediaItem = MediaItem.Builder().setUri(uri).apply {
             if (mediaMimeType != null) setMimeType(mediaMimeType)
         }.build()
@@ -458,10 +421,8 @@ private fun CinemaPlayer(
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
         builtPlayer.playWhenReady = resumeWhenReady
         builtPlayer.prepare()
-        builtPlayer to motion
+        builtPlayer
     }
-    val player = playback.first
-    val smoothMotion = playback.second
     val sdrOutputPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { outputUri ->
         if (outputUri != null) {
             player.pause()
@@ -477,16 +438,10 @@ private fun CinemaPlayer(
             exportStatus = "Exportação cancelada."
         }
     }
-    val motionStatus by smoothMotion.status.collectAsState()
-
-    LaunchedEffect(motionStatus) {
-        DiagnosticsLogger.record("MOTION_STATUS", motionStatusLabel(motionStatus))
-    }
-
     LaunchedEffect(player) {
         while (true) {
             delay(10_000)
-            DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}; motion=${motionStatusLabel(motionStatus)}")
+            DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}")
         }
     }
     // Audio formats may arrive after the initial tracks callback; log changes as the decoder settles.
@@ -514,43 +469,6 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(motionEnabled, motionSupported) {
-        smoothMotion.enabled = motionEnabled && motionSupported
-        DiagnosticsLogger.record("MOTION_SETTING", "enabled=" + (motionEnabled && motionSupported) + "; supported=" + motionSupported)
-    }
-
-    LaunchedEffect(motionTargetFps) {
-        smoothMotion.maxFps = motionTargetFps
-        DiagnosticsLogger.record("MOTION_TARGET", "maxFps=" + motionTargetFps)
-    }
-
-    LaunchedEffect(player, smoothMotion) {
-        DiagnosticsLogger.record("MOTION_DIAGNOSIS", SmoothMotion.diagnose(context))
-        while (true) {
-            val c = smoothMotion.control
-            val counters = "status=" + motionStatusLabel(smoothMotion.status.value) +
-                "; supported=" + smoothMotion.isSupported + "; active=" + c.active +
-                "; engine=" + c.engine + "; sourceFps=" + c.sourceFps +
-                "; outputFps=" + c.outputFps + "; targetFps=" + c.targetFps +
-                "; synthesized=" + c.synthesized + "; emitted=" + c.emitted +
-                "; pairs=" + c.pairs + "; unmatched=" + c.unmatchedPercent +
-                "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported +
-                "; isHdr=" + androidx.media3.common.ColorInfo.isTransferHdr(player.videoFormat?.colorInfo) +
-                "; videoMime=" + (player.videoFormat?.sampleMimeType ?: "?") +
-                "; videoCodecs=" + (player.videoFormat?.codecs ?: "?") +
-                "; videoSize=" + player.videoFormat?.width + "x" + player.videoFormat?.height +
-                "; declaredFps=" + player.videoFormat?.frameRate +
-                "; speed=" + player.playbackParameters.speed +
-                "; playbackState=" + player.playbackState +
-                "; isPlaying=" + player.isPlaying +
-                "; live=" + player.isCurrentMediaItemLive +
-                "; powerSave=" + (context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode) +
-                "; thermal=" + (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus else "n/a") +
-                "; displayHz=" + context.getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate
-            DiagnosticsLogger.record("MOTION_GPU_COUNTERS", counters)
-            delay(5_000)
-        }
-    }
     LaunchedEffect(player) {
         while (true) {
             if (!isScrubbing) {
@@ -700,14 +618,13 @@ private fun CinemaPlayer(
         }
         player.addAnalyticsListener(decoderAnalytics)
         player.addListener(listener)
-        DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; motionSupported=$motionSupported; motionEnabled=$motionEnabled; targetFps=$motionTargetFps")
+        DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; backend=Media3; audioFallback=FFmpeg; hdr=source-passthrough")
         onDispose {
             DiagnosticsLogger.record("PLAYER_RELEASE", "positionMs=${player.currentPosition}; state=${player.playbackState}; playWhenReady=${player.playWhenReady}")
             resumePositionMs = player.currentPosition
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
             player.removeAnalyticsListener(decoderAnalytics)
-            smoothMotion.release()
             player.release()
         }
     }
@@ -717,7 +634,6 @@ private fun CinemaPlayer(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
                     this.player = player
-                    bindSmoothMotion(smoothMotion)
                     useController = false
                     resizeMode = aspectMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
@@ -726,12 +642,10 @@ private fun CinemaPlayer(
             update = { view ->
                 if (view.player !== player) {
                     view.player = player
-                    view.bindSmoothMotion(smoothMotion)
                 }
                 view.resizeMode = aspectMode
             },
             onRelease = { view ->
-                view.unbindSmoothMotion()
                 view.player = null
             },
             modifier = Modifier.fillMaxSize()
@@ -845,19 +759,6 @@ private fun CinemaPlayer(
                                 }
                             }
                         }
-                        Box {
-                            TextButton(onClick = { fpsMenu = true }) {
-                                Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
-                            }
-                            DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                                listOf(40, 48, 50, 60, 70, 90).forEach { fps ->
-                                    DropdownMenuItem(
-                                        text = { Text("${fps} FPS") },
-                                        onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
-                                    )
-                                }
-                            }
-                        }
                     }
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -967,15 +868,6 @@ private fun CinemaPlayer(
                             color = if (dolbyVisionEnabled) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
                             fontSize = 8.sp)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = motionEnabled, onCheckedChange = onMotionEnabledChange,
-                            enabled = motionSupported)
-                    }
-                    Text(motionStatusLabel(motionStatus),
-                        color = if (motionStatus is FrameInterpolationStatus.Active) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
-                        fontSize = 9.sp, maxLines = 2)
                     Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
                 }
             }
@@ -1021,20 +913,6 @@ private fun ImageAdjustmentSlider(
 
 private fun signedPercent(value: Float): String =
     (if (value > 0f) "+" else "") + value.toInt() + "%"
-
-private fun motionStatusLabel(status: FrameInterpolationStatus): String = when (status) {
-    FrameInterpolationStatus.Disabled -> "Interpolação desligada"
-    FrameInterpolationStatus.NeedsRestart -> "Aguardando reinicialização do player"
-    FrameInterpolationStatus.Measuring -> "Analisando movimento do vídeo…"
-    is FrameInterpolationStatus.Active -> "${status.sourceFps} → ${status.outputFps} FPS • interpolando quadros"
-    is FrameInterpolationStatus.NotNeeded -> "Não necessária: vídeo já está em ${status.playingFps} FPS"
-    FrameInterpolationStatus.Live -> "Pausada para transmissão ao vivo"
-    FrameInterpolationStatus.Hdr -> "Pausada para preservar o HDR original"
-    FrameInterpolationStatus.Hot -> "Pausada para proteger a temperatura do aparelho"
-    FrameInterpolationStatus.BatterySaver -> "Pausada pelo modo economia de bateria"
-    FrameInterpolationStatus.CannotKeepUp -> "Pausada: GPU não acompanhou este vídeo"
-    FrameInterpolationStatus.Unsupported -> "GPU incompatível: reprodução normal mantida"
-}
 
 private fun stateLabel(state: Int): String = when (state) {
     Player.STATE_BUFFERING -> "Carregando vídeo…"
