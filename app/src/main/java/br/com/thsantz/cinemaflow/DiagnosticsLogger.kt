@@ -81,7 +81,7 @@ object DiagnosticsLogger {
             .takeLast(60)
             .map { line ->
                 val compact = line.replace(Regex("\\s+"), " ")
-                compact.take(if (line.contains("[FATAL_CRASH]") || line.contains("[PLAYER_ERROR]")) 900 else 220)
+                compact.take(if (line.contains("[FATAL_CRASH]") || line.contains("[PLAYER_ERROR]") || line.contains("[LIBVLC_OPEN_ERROR]")) 1400 else 220)
             }
         buildString {
             appendLine("CINEMAFLOW • DIAGNÓSTICO")
