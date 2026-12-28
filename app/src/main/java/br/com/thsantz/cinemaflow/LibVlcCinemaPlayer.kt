@@ -197,10 +197,11 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     addOption(":no-dvdnav-menu")
                 }
             } else {
-                Media(libVlc, descriptor.fileDescriptor).apply {
+                Media(libVlc, fdPath).apply {
                     // SAF descriptors have no .VOB filename for automatic demux detection.
                     addOption(":demux=ps")
-                    addOption(":file-caching=1500")
+                    addOption(":avcodec-hw=any")
+                    addOption(":file-caching=500")
                 }
             }
             try {
