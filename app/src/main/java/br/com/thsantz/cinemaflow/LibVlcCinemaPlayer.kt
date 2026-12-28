@@ -5,6 +5,8 @@ import android.media.MediaMetadataRetriever
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 import android.system.Os
 import android.system.OsConstants
 import java.util.concurrent.atomic.AtomicReference
@@ -62,7 +64,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var selectedAspect by remember(uri) { mutableStateOf("Original") }
 
     val libVlc = remember(context, uri) {
-        LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1000", "--network-caching=1500"))
+        LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=350", "--network-caching=500"))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
     var openStarted by remember(mediaPlayer, uri) { mutableStateOf(false) }
@@ -74,26 +76,35 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
 
     LaunchedEffect(uri, isoMode) {
         if (!isoMode) {
-            val extractedDuration = withContext(Dispatchers.IO) {
+            val probe = withContext(Dispatchers.IO) { probeMpegProgramStream(context, uri) }
+            val retrieverDuration = withContext(Dispatchers.IO) {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                        retriever.setDataSource(descriptor.fileDescriptor)
-                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                    }
+                    retriever.setDataSource(context, uri)
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 } catch (_: Throwable) {
                     null
                 } finally {
                     runCatching { retriever.release() }
                 }
             } ?: 0L
-            if (extractedDuration > 0L) {
-                metadataDurationMs = extractedDuration
-                durationMs = extractedDuration
-                DiagnosticsLogger.record("VOB_DURATION", "source=MediaMetadataRetriever; durationMs=$extractedDuration")
+            val selectedDuration = probe.durationMs.takeIf { it > 0L } ?: retrieverDuration
+            if (selectedDuration > 0L) {
+                metadataDurationMs = selectedDuration
+                durationMs = selectedDuration
+                DiagnosticsLogger.record(
+                    "VOB_DURATION",
+                    "source=${if (probe.durationMs > 0L) "MPEG-PS-PTS" else "MediaMetadataRetriever-content-uri"}; durationMs=$selectedDuration; fileSize=${probe.fileSize}; firstPts=${probe.firstPts}; lastPts=${probe.lastPts}"
+                )
             } else {
-                DiagnosticsLogger.record("VOB_DURATION", "source=MediaMetadataRetriever; duration=unavailable; fallback=LibVLC")
+                DiagnosticsLogger.record(
+                    "VOB_DURATION",
+                    "source=unavailable; fileSize=${probe.fileSize}; firstPts=${probe.firstPts}; lastPts=${probe.lastPts}; fallback=LibVLC"
+                )
             }
+        } else {
+            val isoProbe = withContext(Dispatchers.IO) { probeIsoImage(context, uri) }
+            DiagnosticsLogger.record("DVD_ISO_PROBE", isoProbe)
         }
     }
 
@@ -178,15 +189,15 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             val media = if (isoMode) {
                 // dvdnav needs a device/path, not an FD-backed generic file demux.
                 // /proc/self/fd exposes the SAF descriptor without copying/extracting the ISO.
-                Media(libVlc, "dvd://$fdPath").apply {
+                Media(libVlc, "dvdnav://$fdPath").apply {
                     addOption(":dvdnav-menu")
-                    addOption(":dvdnav-caching=1000")
+                    addOption(":dvdnav-caching=350")
                 }
             } else {
                 Media(libVlc, descriptor.fileDescriptor).apply {
                     // SAF descriptors have no .VOB filename for automatic demux detection.
                     addOption(":demux=ps")
-                    addOption(":file-caching=1000")
+                    addOption(":file-caching=350")
                 }
             }
             try {
@@ -335,6 +346,90 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     }
 }
 
+
+
+private data class MpegPsProbe(
+    val durationMs: Long = 0L,
+    val fileSize: Long = 0L,
+    val firstPts: Long? = null,
+    val lastPts: Long? = null
+)
+
+private fun probeMpegProgramStream(context: android.content.Context, uri: Uri): MpegPsProbe {
+    return try {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            val size = Os.fstat(pfd.fileDescriptor).st_size
+            if (size < 16L) return@use MpegPsProbe(fileSize = size)
+            val stream = FileInputStream(pfd.fileDescriptor)
+            val channel = stream.channel
+            fun readWindow(offset: Long, count: Int): ByteArray {
+                channel.position(offset.coerceAtLeast(0L))
+                val buffer = ByteBuffer.allocate(count)
+                while (buffer.hasRemaining() && channel.read(buffer) > 0) Unit
+                return buffer.array().copyOf(buffer.position())
+            }
+            fun ptsValues(data: ByteArray): List<Long> {
+                val values = ArrayList<Long>()
+                var i = 0
+                while (i + 14 < data.size) {
+                    if (data[i] == 0.toByte() && data[i + 1] == 0.toByte() &&
+                        data[i + 2] == 1.toByte()) {
+                        val streamId = data[i + 3].toInt() and 0xFF
+                        val pesStream = streamId in 0xC0..0xEF || streamId == 0xBD
+                        if (pesStream && (data[i + 6].toInt() and 0xC0) == 0x80 &&
+                            (data[i + 7].toInt() and 0x80) != 0 &&
+                            (data[i + 9].toInt() and 1) == 1 &&
+                            (data[i + 11].toInt() and 1) == 1 &&
+                            (data[i + 13].toInt() and 1) == 1) {
+                            val b0 = data[i + 9].toLong() and 0xFF
+                            val b1 = data[i + 10].toLong() and 0xFF
+                            val b2 = data[i + 11].toLong() and 0xFF
+                            val b3 = data[i + 12].toLong() and 0xFF
+                            val b4 = data[i + 13].toLong() and 0xFF
+                            val pts = ((b0 and 0x0E) shl 29) or (b1 shl 22) or
+                                ((b2 and 0xFE) shl 14) or (b3 shl 7) or ((b4 and 0xFE) shr 1)
+                            values.add(pts)
+                            i += 14
+                            continue
+                        }
+                    }
+                    i++
+                }
+                return values
+            }
+            val windowSize = 2 * 1024 * 1024
+            val first = ptsValues(readWindow(0L, minOf(windowSize.toLong(), size).toInt()))
+            val lastOffset = (size - windowSize).coerceAtLeast(0L)
+            val last = ptsValues(readWindow(lastOffset, minOf(windowSize.toLong(), size).toInt()))
+            val firstPts = first.minOrNull()
+            val lastPts = last.maxOrNull()
+            val durationTicks = if (firstPts != null && lastPts != null) {
+                if (lastPts >= firstPts) lastPts - firstPts else (1L shl 33) - firstPts + lastPts
+            } else 0L
+            val duration = (durationTicks / 90L).takeIf { it in 1L..86_400_000L } ?: 0L
+            MpegPsProbe(duration, size, firstPts, lastPts)
+        } ?: MpegPsProbe()
+    } catch (_: Throwable) {
+        MpegPsProbe()
+    }
+}
+
+private fun probeIsoImage(context: android.content.Context, uri: Uri): String {
+    return try {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            val size = Os.fstat(pfd.fileDescriptor).st_size
+            val stream = FileInputStream(pfd.fileDescriptor)
+            val channel = stream.channel
+            channel.position(32769L)
+            val signature = ByteBuffer.allocate(5)
+            while (signature.hasRemaining() && channel.read(signature) > 0) Unit
+            val pvd = String(signature.array(), Charsets.US_ASCII)
+            "fileSize=$size; iso9660Pvd=${pvd == "CD001"}; pvdSignature=$pvd; seekable=true"
+        } ?: "descriptor=unavailable"
+    } catch (t: Throwable) {
+        "probeError=${t.javaClass.simpleName}:${t.message}"
+    }
+}
 
 private fun formatLibVlcPlaybackTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
