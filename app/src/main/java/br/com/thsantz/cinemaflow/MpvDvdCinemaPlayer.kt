@@ -63,6 +63,9 @@ internal fun MpvDvdCinemaPlayer(
             onDispose { }
         } else {
             val path = "/proc/self/fd/" + fd.fd
+            // mpv has a native fd:// protocol; use the already-open SAF descriptor for VOB
+            // so the demuxer gets a seekable stream without reopening a procfs symlink.
+            val directFdInput = "fd://" + fd.fd
             var fileLoaded = false
             val observer = object : MPVLib.EventObserver {
                 override fun eventProperty(property: String) {}
@@ -91,11 +94,12 @@ internal fun MpvDvdCinemaPlayer(
                             }
                             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                                 if (!fileLoaded) {
-                                    DiagnosticsLogger.record("MPV_DVD_ERROR", "ended before FILE_LOADED; iso=" + isoMode)
+                                    DiagnosticsLogger.record("MPV_DVD_ERROR", "END_FILE before FILE_LOADED; iso=" + isoMode + "; input=" + if (isoMode) "dvd://" else directFdInput)
                                     onError("O mpv não conseguiu abrir este DVD/VOB.")
                                 } else {
                                     playing = false
                                     status = "Reprodução concluída"
+                                    DiagnosticsLogger.record("MPV_DVD_END_FILE", "afterLoaded=true; iso=" + isoMode)
                                 }
                             }
                         }
@@ -121,6 +125,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("video-sync", "audio")
                         mpv.setOptionString("framedrop", "vo")
                         if (isoMode) mpv.setOptionString("dvd-device", path)
+                        else mpv.setOptionString("demuxer-lavf-format", "mpeg")
                         mpv.init()
                         mpv.addObserver(observer)
                         mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
@@ -128,10 +133,10 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.attachSurface(holder.surface)
                         engine = mpv
-                        val input = if (isoMode) "dvd://" else path
+                        val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; directFd=true")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + if (isoMode) path else "n/a" + "; directFd=true")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
