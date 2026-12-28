@@ -299,6 +299,10 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
                         mpv.setOptionString("hwdec", "mediacodec-copy")
+                        // DVD/VOB MPEG-2 is often interlaced. Auto mode only
+                        // deinterlaces frames FFmpeg identifies as interlaced.
+                        mpv.setOptionString("deinterlace", "auto")
+                        mpv.setOptionString("deinterlace-field-parity", "auto")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -422,10 +426,12 @@ internal fun MpvDvdCinemaPlayer(
                     // disappear between transport controls on narrower displays.
                     Button(
                         onClick = {
-                            runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                            // VMGM title menu is the disc's main menu (Play / Chapters / Extras).
+                            // "menu" alone only jumps to the current title-set VTSM menu.
+                            runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
                                 .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "command failed") }
                             dvdNavigationVisible = true
-                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=root-menu; loaded=$loaded")
+                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=title-menu; loaded=$loaded")
                         },
                         enabled = loaded,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -436,7 +442,19 @@ internal fun MpvDvdCinemaPlayer(
                     ) {
                         Icon(Icons.Default.Menu, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("ABRIR MENU DO DVD  •  CAPÍTULOS / EXTRAS", fontWeight = FontWeight.Bold)
+                        Text("MENU PRINCIPAL  •  CAPÍTULOS / EXTRAS", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "command failed") }
+                            dvdNavigationVisible = true
+                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=title-set-menu; loaded=$loaded")
+                        },
+                        enabled = loaded,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("MENU DO TÍTULO", color = Color.White)
                     }
                 }
                 Row(
