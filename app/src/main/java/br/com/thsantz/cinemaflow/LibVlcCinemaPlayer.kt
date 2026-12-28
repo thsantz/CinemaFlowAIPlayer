@@ -35,7 +35,7 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
-/** Dedicated MPEG Program Stream backend. Media3 remains primary for modern/HDR playback. */
+/** Fallback backend for files that Media3 cannot decode, plus direct DVD ISO/VOB playback. */
 @Composable
 internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
@@ -49,7 +49,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var durationMs by remember(uri) { mutableLongStateOf(0L) }
     var seekValue by remember(uri) { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Iniciando mecanismo de compatibilidade…") }
+    var status by remember { mutableStateOf("Iniciando mecanismo alternativo…") }
     var audioTracks by remember(uri) { mutableStateOf<List<MediaPlayer.TrackDescription>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MediaPlayer.TrackDescription>>(emptyList()) }
     var audioMenu by remember { mutableStateOf(false) }
@@ -78,12 +78,12 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                 when (event.type) {
                     MediaPlayer.Event.Opening, MediaPlayer.Event.Buffering -> {
                         buffering = true
-                        status = "Carregando fluxo MPEG/DVD…"
+                        status = "Carregando mídia…"
                     }
                     MediaPlayer.Event.Playing -> {
                         buffering = false
                         playing = true
-                        status = "LibVLC ativo • decodificação de compatibilidade"
+                        status = "LibVLC ativo • decodificação alternativa"
                         audioTracks = runCatching { mediaPlayer.getAudioTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
                         subtitleTracks = runCatching { mediaPlayer.getSpuTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
                         DiagnosticsLogger.record("LIBVLC_TRACKS", "audio=${audioTracks.size}; subtitles=${subtitleTracks.size}")
@@ -103,13 +103,13 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                         buffering = false
                         status = "Falha no mecanismo LibVLC"
                         DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError")
-                        onError("O LibVLC não conseguiu abrir este fluxo VOB/DVD. Consulte o relatório de diagnóstico.")
+                        onError("O mecanismo alternativo também não conseguiu abrir este arquivo. Consulte o relatório de diagnóstico.")
                     }
                 }
             }
         }
         mediaPlayer.setEventListener(listener)
-        DiagnosticsLogger.record("LIBVLC_CREATED", "uri=$uri; backend=MPEG_PS; hardwareDecode=automatic")
+        DiagnosticsLogger.record("LIBVLC_CREATED", "uri=$uri; backend=LibVLC; fallbackOrDvd=true; hardwareDecode=automatic")
         onDispose {
             DiagnosticsLogger.record("LIBVLC_RELEASE", "positionMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(0L)}")
             runCatching { mediaPlayer.setEventListener(null) }
@@ -198,7 +198,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("CINEMAFLOW • DVD / MPEG", color = Color(0xFF63E4F2), fontSize = 10.sp)
+                    Text("CINEMAFLOW • COMPATIBILIDADE", color = Color(0xFF63E4F2), fontSize = 10.sp)
                     Text(status, color = Color(0xFFB7C4D6), fontSize = 9.sp)
                 }
                 Box {
