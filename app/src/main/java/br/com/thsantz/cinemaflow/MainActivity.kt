@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
         }
         DiagnosticsLogger.record(
             "DISPLAY_MODE",
-            "windowColorMode=" + if (hdrCaps.hdr10Supported || hdrCaps.dolbyVisionSupported) "HDR" else "DEFAULT" +
+            "windowColorMode=" + (if (hdrCaps.hdr10Supported || hdrCaps.dolbyVisionSupported) "HDR" else "DEFAULT") +
                 "; hdr10=" + hdrCaps.hdr10Supported + "; dolbyVision=" + hdrCaps.dolbyVisionSupported +
                 "; wideColor=" + hdrCaps.wideColorGamut
         )
@@ -605,10 +605,9 @@ private fun CinemaPlayer(
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
                 val isDolbyVisionP8 = codec.startsWith("dvhe.08") || codec.startsWith("dvh1.08")
                 val sourceHdr = when {
-                    isDolbyVisionP8 && transfer == C.COLOR_TRANSFER_ST2084 -> "Dolby Vision P8 • base HDR10/PQ"
+                    isDolbyVisionP8 -> "Dolby Vision P8 → HDR10 • camada-base PQ"
                     transfer == C.COLOR_TRANSFER_ST2084 -> "HDR10/PQ • ST 2084"
                     transfer == C.COLOR_TRANSFER_HLG -> "HDR HLG"
-                    isDolbyVisionP8 -> "Dolby Vision Profile 8 • BL compatível"
                     else -> "SDR"
                 }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
