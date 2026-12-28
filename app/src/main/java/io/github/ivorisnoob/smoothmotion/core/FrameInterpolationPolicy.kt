@@ -46,7 +46,7 @@ object FrameInterpolationPolicy {
     const val PASS_THROUGH_MARGIN = 1.15
 
     /** The stored choices for the output cap. Frozen: they are persisted. */
-    const val MIN_TARGET_FPS = 48
+    const val MIN_TARGET_FPS = 40
     const val MAX_TARGET_FPS = 120
 
     /**
@@ -87,7 +87,7 @@ object FrameInterpolationPolicy {
 
     /**
      * The rate to aim for: the user's cap and the display's fastest mode,
-     * whichever is lower, and never under 48.
+     * whichever is lower, and never under 40.
      */
     fun targetFps(userMaxFps: Int, displayMaxHz: Float): Int =
         minOf(userMaxFps, displayMaxHz.roundToInt()).coerceIn(MIN_TARGET_FPS, MAX_TARGET_FPS)
@@ -100,7 +100,7 @@ object FrameInterpolationPolicy {
      */
     fun affordableFps(targetFps: Int, width: Int, height: Int): Int {
         val pixels = width.toLong() * height
-        for (fps in intArrayOf(targetFps, 90, 60, MIN_TARGET_FPS).distinct()) {
+        for (fps in intArrayOf(targetFps, 90, 70, 60, 50, 48, MIN_TARGET_FPS).distinct()) {
             if (fps <= targetFps && pixels * fps <= PIXEL_RATE_BUDGET) return fps
         }
         return minOf(targetFps, MIN_TARGET_FPS)
