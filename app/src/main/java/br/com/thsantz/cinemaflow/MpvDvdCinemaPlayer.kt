@@ -48,6 +48,7 @@ internal fun MpvDvdCinemaPlayer(
     uri: Uri,
     isoMode: Boolean,
     onBack: () -> Unit,
+    onTestLibVlc: () -> Unit = {},
     onError: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -435,6 +436,13 @@ internal fun MpvDvdCinemaPlayer(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TextButton(
+                        onClick = onTestLibVlc,
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("TESTAR LIBVLC", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                     Box {
                         TextButton(onClick = { audioMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                             Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -476,9 +484,6 @@ internal fun MpvDvdCinemaPlayer(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { controls = false }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text("OCULTAR", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
                 }
             }
         }
