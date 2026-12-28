@@ -255,7 +255,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                         mediaPlayer.setTime((mediaPlayer.getTime() + 10_000L).coerceAtMost(durationMs))
                     }) { Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White) }
                     Spacer(Modifier.weight(1f))
-                    Text(formatPlaybackTime(durationMs), color = Color(0xFFB7C4D6), fontSize = 11.sp)
+                    Text(formatLibVlcPlaybackTime(durationMs), color = Color(0xFFB7C4D6), fontSize = 11.sp)
                 }
             }
         }
