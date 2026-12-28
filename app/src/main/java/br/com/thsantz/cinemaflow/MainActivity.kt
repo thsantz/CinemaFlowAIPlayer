@@ -409,8 +409,8 @@ private fun DvdPlaybackRouter(
                     if (isIso) if (backend == "MPV") "TESTAR LIBVLC" else "OUTRO PLAYER"
                     else when (backend) {
                         "MPV" -> "TESTAR LIBVLC"
-                        "LIBVLC" -> "TESTAR MEDIA3"
-                        else -> "VOLTAR MPV"
+                        "LIBVLC" -> "OUTRO PLAYER"
+                        else -> "OUTRO PLAYER"
                     },
                     color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold
                 )
