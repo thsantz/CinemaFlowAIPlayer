@@ -310,25 +310,6 @@ internal fun MpvDvdCinemaPlayer(
                     Text("CINEMAFLOW • DVD", color = Color(0xFF63E4F2), fontSize = 10.sp)
                     Text(status, color = Color.LightGray, fontSize = 10.sp)
                 }
-                if (isoMode) {
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                engine?.command(arrayOf("discnav", "menu"))
-                                dvdNavigationVisible = true
-                                DiagnosticsLogger.record("MPV_DVD_MENU_REQUEST", "action=discnav menu; iso=true")
-                            }.onFailure {
-                                DiagnosticsLogger.record("MPV_DVD_MENU_ERROR", it.stackTraceToString())
-                                status = "Não foi possível abrir o menu do DVD"
-                            }
-                        },
-                        enabled = loaded
-                    ) {
-                        Icon(Icons.Default.Menu, "Ir para o menu do DVD", tint = Color(0xFF63E4F2))
-                        Spacer(Modifier.width(4.dp))
-                        Text("MENU", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
                 Text(if (isoMode) "DVD" else "VOB", color = Color(0xFF63E4F2), fontSize = 11.sp)
             }
             Column(
@@ -341,6 +322,9 @@ internal fun MpvDvdCinemaPlayer(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White)
+                    }
                     IconButton(onClick = { engine?.command(arrayOf("seek", "-10", "relative")) }, enabled = loaded) {
                         Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White)
                     }
