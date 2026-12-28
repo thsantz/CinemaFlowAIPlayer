@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material3.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -44,6 +45,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import io.github.ivorisnoob.smoothmotion.media3.FrameInterpolationStatus
 import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
@@ -56,7 +59,9 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.effect.Presentation
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
@@ -68,14 +73,19 @@ class MainActivity : ComponentActivity() {
         DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
-        // Request HDR window color mode only when the physical display advertises HDR10.
+        // Leave color-mode selection to Android/MediaCodec per decoded stream.
+        // Forcing COLOR_MODE_HDR for every file can mis-handle SDR and some MKV
+        // HDR transfer paths; the decoder must signal HDR metadata on its surface.
+        val hdrCaps = HdrDisplayCapabilities.read(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.colorMode = if (HdrDisplayCapabilities.read(this).hdr10Supported) {
-                ActivityInfo.COLOR_MODE_HDR
-            } else {
-                ActivityInfo.COLOR_MODE_DEFAULT
-            }
+            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
         }
+        DiagnosticsLogger.record(
+            "DISPLAY_MODE",
+            "windowColorMode=DEFAULT_AUTO; hdr10=" + hdrCaps.hdr10Supported +
+                "; dolbyVision=" + hdrCaps.dolbyVisionSupported +
+                "; wideColor=" + hdrCaps.wideColorGamut
+        )
         setContent { CinemaFlowApp() }
     }
 
@@ -94,9 +104,11 @@ class MainActivity : ComponentActivity() {
 private fun CinemaFlowApp() {
     val context = LocalContext.current
     var videoUri by remember { mutableStateOf<Uri?>(null) }
+    var videoMimeType by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
-    var motionTargetFps by remember { mutableIntStateOf(60) }
+    var motionTargetFps by remember { mutableIntStateOf(48) }
     val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -105,8 +117,28 @@ private fun CinemaFlowApp() {
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            videoUri = uri
             errorMessage = null
+            scope.launch {
+                try {
+                    val displayName = DvdIsoSupport.displayName(context, uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    val mime = context.contentResolver.getType(uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    if (DvdIsoSupport.isIso(context, uri)) {
+                        // Keep the SAF URI; LibVLC reads the seekable descriptor in place.
+                        videoUri = uri
+                        videoMimeType = "application/x-cinemaflow-dvd-iso"
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_DIRECT; name=${displayName.take(80)}; sourceMime=$mime; extraction=false; backend=libvlc-dvdnav")
+                    } else {
+                        val isVob = DvdIsoSupport.isMpegProgramStream(context, uri, displayName, mime)
+                        videoMimeType = if (isVob) MimeTypes.VIDEO_PS else null
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=${if (isVob) "MPEG_PS" else "AUTO"}; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${videoMimeType ?: "auto"}")
+                        videoUri = uri
+                    }
+                } catch (t: Throwable) {
+                    videoUri = null
+                    videoMimeType = null
+                    errorMessage = "Falha ao abrir DVD ISO: ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
         }
     }
     MaterialTheme(colorScheme = darkColorScheme(
@@ -116,7 +148,7 @@ private fun CinemaFlowApp() {
     )) {
         if (videoUri == null) {
             HomeScreen(
-                onOpen = { picker.launch(arrayOf("video/*")) },
+                onOpen = { picker.launch(arrayOf("*/*")) },
                 errorMessage = errorMessage,
                 motionSupported = motionSupported,
                 onCopyDiagnostics = {
@@ -134,7 +166,7 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            CinemaPlayer(uri = videoUri!!, motionEnabled = motionEnabled, motionSupported = motionSupported,
+            CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, motionEnabled = motionEnabled, motionSupported = motionSupported,
                 motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
                 onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
                 onError = { errorMessage = it; videoUri = null })
@@ -283,7 +315,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 }
             }
             if (errorMessage != null) {
-                Text(errorMessage, color = Color(0xFFFF8F9A), fontSize = 12.sp)
+                Text(errorMessage, color = if (errorMessage.startsWith("Preparando")) Color(0xFFFFC36B) else Color(0xFFFF8F9A), fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 Text("FEITO PARA VER MAIS. SENTIR CADA CENA.", color = Color(0xFF71839E),
@@ -306,6 +338,7 @@ private fun FeatureChip(label: String, tint: Color) {
 @Composable
 private fun CinemaPlayer(
     uri: Uri,
+    mediaMimeType: String?,
     motionEnabled: Boolean,
     motionSupported: Boolean,
     motionTargetFps: Int,
@@ -314,6 +347,11 @@ private fun CinemaPlayer(
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
+    if (mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso") {
+        LibVlcCinemaPlayer(uri = uri, isoMode = mediaMimeType == "application/x-cinemaflow-dvd-iso",
+            onBack = onBack, onError = onError)
+        return
+    }
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
@@ -324,9 +362,14 @@ private fun CinemaPlayer(
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
+    val isDvdIsoPlayback = remember(uri, mediaMimeType) { mediaMimeType == "application/x-cinemaflow-dvd-iso" }
+    var dvdUpscaleHeight by remember(uri) { mutableIntStateOf(if (isDvdIsoPlayback) 720 else 0) }
+    var dvdUpscaleMenu by remember { mutableStateOf(false) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
-    var stereoCompatibility by remember(uri) { mutableStateOf(false) }
+    var stereoCompatibility by remember(uri) { mutableStateOf(true) }
+    var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
+    var dolbyVisionEnabled by remember(uri) { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -361,14 +404,7 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(imageSaturation, imageContrast, imageBrightness, imageShadows) {
-        colorGradeEffect.update(
-            saturationPercent = imageSaturation,
-            contrastPercent = imageContrast,
-            brightnessPercent = imageBrightness,
-            shadowsPercent = imageShadows
-        )
-    }
+    // Color processing is intentionally bypassed to preserve decoded source values.
 
     LaunchedEffect(stereoCompatibility) {
         val params = trackSelector.buildUponParameters()
@@ -378,16 +414,47 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
     }
 
-    val playback = remember(uri, trackSelector) {
+    LaunchedEffect(subtitlesDisabled) {
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesDisabled)
+            .build()
+        DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
+    }
+
+    val playback = remember(uri, trackSelector, dvdUpscaleHeight, dolbyVisionEnabled) {
+        // The Dolby Vision decoder path is user-selectable. When disabled, Media3
+        // falls back to a compatible HEVC base layer where the stream provides one.
+        val dvDisabledCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
+            if (!dolbyVisionEnabled && mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+                emptyList()
+            } else {
+                MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+            }
+        }
         val renderersFactory = DefaultRenderersFactory(context)
+            .setMediaCodecSelector(dvDisabledCodecSelector)
             .setEnableDecoderFallback(true)
-        val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val builtPlayer = ExoPlayer.Builder(context)
+            .setRenderersFactory(renderersFactory)
+            .setTrackSelector(trackSelector)
+            .build()
+        builtPlayer.setHandleAudioBecomingNoisy(true)
+        builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        builtPlayer.volume = 1f
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=${if (dolbyVisionEnabled) "ENABLED" else "DISABLED"}; compatible DV fallback when disabled; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
-            otherEffects = listOf(colorGradeEffect)
+            otherEffects = buildList {
+                if (isDvdIsoPlayback && dvdUpscaleHeight > 0) add(Presentation.createForHeight(dvdUpscaleHeight))
+            }
         )
-        builtPlayer.setMediaItem(MediaItem.fromUri(uri))
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (mediaMimeType != null) setMimeType(mediaMimeType)
+        }.build()
+        builtPlayer.setMediaItem(mediaItem)
+        DiagnosticsLogger.record("AUDIO_OUTPUT_CONFIG", "volume=${builtPlayer.volume}; audioAttributes=DEFAULT; focus=true; preferredChannels=${if (stereoCompatibility) 2 else 8}")
         if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
         builtPlayer.playWhenReady = resumeWhenReady
         builtPlayer.prepare()
@@ -547,10 +614,9 @@ private fun CinemaPlayer(
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
                 val isDolbyVisionP8 = codec.startsWith("dvhe.08") || codec.startsWith("dvh1.08")
                 val sourceHdr = when {
-                    isDolbyVisionP8 && transfer == C.COLOR_TRANSFER_ST2084 -> "Dolby Vision P8 • base HDR10/PQ"
+                    isDolbyVisionP8 -> "Dolby Vision P8 → HDR10 • camada-base PQ"
                     transfer == C.COLOR_TRANSFER_ST2084 -> "HDR10/PQ • ST 2084"
                     transfer == C.COLOR_TRANSFER_HLG -> "HDR HLG"
-                    isDolbyVisionP8 -> "Dolby Vision Profile 8 • BL compatível"
                     else -> "SDR"
                 }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
@@ -784,7 +850,7 @@ private fun CinemaPlayer(
                                 Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
                             }
                             DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                                listOf(60, 90, 120).forEach { fps ->
+                                listOf(40, 48, 50, 60, 70, 90).forEach { fps ->
                                     DropdownMenuItem(
                                         text = { Text("${fps} FPS") },
                                         onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
@@ -794,30 +860,33 @@ private fun CinemaPlayer(
                         }
                     }
                     HorizontalDivider(color = Color(0x334D647E))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("AJUSTES DE IMAGEM", color = Color(0xFF63E4F2),
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            imageSaturation = 100f
-                            imageContrast = 0f
-                            imageBrightness = 0f
-                            imageShadows = 0f
-                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                            Text("RESTAURAR", color = Color(0xFFFFC36B), fontSize = 8.sp)
-                        }
-                    }
-                    ImageAdjustmentSlider("Saturação", imageSaturation, " ${imageSaturation.toInt()}%",
-                        0f..200f) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast),
-                        -100f..100f) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness),
-                        -100f..100f) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras / nível de preto", imageShadows, signedPercent(imageShadows),
-                        -100f..100f) { imageShadows = it }
-                    Text("Ajustes aplicados em tempo real pela GPU. Sombras controla a elevação do nível de preto.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Processamento de cor desativado para preservar as cores e a faixa dinâmica do arquivo.", color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
+                    if (isDvdIsoPlayback) {
+                        HorizontalDivider(color = Color(0x334D647E))
+                        Text("UPSCALE DO DVD • GPU", color = Color(0xFFFFC36B),
+                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Box {
+                            TextButton(onClick = { dvdUpscaleMenu = true }) {
+                                Text(if (dvdUpscaleHeight == 0) "RESOLUÇÃO ORIGINAL" else "${dvdUpscaleHeight}P • ESCALONAMENTO GPU",
+                                    color = Color.White, fontSize = 10.sp)
+                            }
+                            DropdownMenu(expanded = dvdUpscaleMenu, onDismissRequest = { dvdUpscaleMenu = false }) {
+                                listOf(0 to "Original (480p)", 720 to "Upscale 720p", 1080 to "Upscale 1080p").forEach { (height, label) ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        resumePositionMs = player.currentPosition
+                                        resumeWhenReady = player.playWhenReady
+                                        dvdUpscaleHeight = height
+                                        dvdUpscaleMenu = false
+                                        DiagnosticsLogger.record("DVD_UPSCALE", "height=$height; method=Media3 Presentation GPU")
+                                    })
+                                }
+                            }
+                        }
+                        Text("Escalonamento por GPU para 720p/1080p; não é super-resolução por IA nem recupera detalhes ausentes do DVD.",
+                            color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    }
                     Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -877,6 +946,26 @@ private fun CinemaPlayer(
                         }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                             Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
                         }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = subtitlesDisabled,
+                            onCheckedChange = { subtitlesDisabled = it },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Desativar todas as legendas", color = Color.White, fontSize = 10.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("DOLBY VISION", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = dolbyVisionEnabled, onCheckedChange = {
+                            resumePositionMs = player.currentPosition
+                            resumeWhenReady = player.playWhenReady
+                            dolbyVisionEnabled = it
+                        })
+                        Text(if (dolbyVisionEnabled) "ATIVADO" else "DESATIVADO",
+                            color = if (dolbyVisionEnabled) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
+                            fontSize = 8.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)

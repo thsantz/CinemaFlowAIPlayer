@@ -33,16 +33,22 @@ object DiagnosticsLogger {
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 runCatching {
-                    val trace = StringWriter().also { writer ->
-                        error.printStackTrace(PrintWriter(writer))
-                    }.toString()
-                    record("FATAL_CRASH", "thread=${thread.name}\n$trace")
+                    val causeChain = generateSequence(error as Throwable?) { it.cause }
+                        .take(6)
+                        .joinToString(" <- ") { cause ->
+                            "${cause.javaClass.name}: ${cause.message ?: "(sem mensagem)"}"
+                        }
+                    val frames = error.stackTrace.take(14).joinToString(" <- ") {
+                        "${it.className}.${it.methodName}(${it.fileName ?: "?"}:${it.lineNumber})"
+                    }
+                    record(
+                        "FATAL_CRASH",
+                        "thread=${thread.name}; cause=$causeChain; stack=$frames"
+                    )
                 }
                 previous?.uncaughtException(thread, error)
             }
             initialized = true
-            // Capture the interpolation engine's own GL/decoder/governor logs in the
-            // persistent report as well as logcat; this exposes why frames are not synthesized.
             SmoothMotionLog.logger = SmoothMotionLogger { priority, tag, message, error ->
                 val logText = if (error == null) message else message + "\n" + Log.getStackTraceString(error)
                 Log.println(priority, tag, logText)
@@ -62,17 +68,28 @@ object DiagnosticsLogger {
 
     fun report(context: Context): String = synchronized(lock) {
         if (!initialized) initialize(context)
-        val content = if (logFile.exists()) logFile.readText() else ""
+        val content = if (logFile.exists()) logFile.readLines() else emptyList()
+        val relevant = content.asSequence()
+            .filter { it.startsWith("[") }
+            .filterNot { line ->
+                line.contains("[PLAYBACK_HEARTBEAT]") ||
+                    line.contains("[MOTION_GPU_COUNTERS]") ||
+                    line.contains("[MOTION_ENGINE_LOG]") ||
+                    line.contains("[MOTION_STATUS]")
+            }
+            .toList()
+            .takeLast(60)
+            .map { line ->
+                val compact = line.replace(Regex("\\s+"), " ")
+                compact.take(if (line.contains("[FATAL_CRASH]") || line.contains("[PLAYER_ERROR]") || line.contains("[LIBVLC_OPEN_ERROR]")) 1400 else 220)
+            }
         buildString {
-            appendLine("CINEMAFLOW AI PLAYER — RELATÓRIO DE DIAGNÓSTICO")
-            appendLine("Gerado: ${timestamp()}")
-            appendLine("Versão: ${appVersion(context)}")
-            appendLine("Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL}")
-            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine("O relatório pode conter caminhos locais de arquivos e detalhes técnicos. Revise antes de compartilhar.")
-            appendLine("=".repeat(64))
-            append(content)
-            if (content.isBlank()) appendLine("Nenhum evento registrado.")
+            appendLine("CINEMAFLOW • DIAGNÓSTICO")
+            appendLine("${appVersion(context)} | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
+            appendLine("Eventos recentes: ${relevant.size} (máx. 60; linhas compactadas)")
+            appendLine("---")
+            relevant.forEach(::appendLine)
+            if (relevant.isEmpty()) appendLine("Sem eventos.")
         }
     }
 
@@ -93,7 +110,8 @@ object DiagnosticsLogger {
                 val tail = old.takeLast(KEEP_BYTES)
                 logFile.writeText("[LOG ROTATED — older events removed]\n$tail")
             }
-            logFile.appendText("[${timestamp()}] [$event] ${details.replace("\u0000", "")}\n")
+            val singleLine = details.replace("\u0000", "").replace(Regex("\\s+"), " ").trim()
+            logFile.appendText("[${timestamp()}] [$event] $singleLine\n")
         }
     }
 

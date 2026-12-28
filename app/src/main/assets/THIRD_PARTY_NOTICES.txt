@@ -1,0 +1,25 @@
+CinemaFlow AI Player — Third-party notices
+
+Media3 FFmpeg Audio Decoder
+- Artifact: io.put:media3-ffmpeg-decoder:1.11.1+2
+- Java/JNI wrapper: Apache License 2.0; Copyright (c) put.io and Android Open Source Project.
+- Bundled FFmpeg libraries (libavcodec, libavutil, libswresample): GNU Lesser General Public License, version 2.1 or later (LGPL-2.1+).
+- FFmpeg build excludes --enable-gpl, --enable-nonfree and --enable-version3.
+- Software audio decoders enabled in this build: Vorbis, Opus, FLAC, ALAC, PCM μ-law/A-law, MP3, AMR-NB/WB, AAC, AC-3, E-AC-3, DTS (dca), MLP and TrueHD.
+- Source and rebuild instructions: https://github.com/putdotio/media3-ffmpeg-decoder
+- Corresponding FFmpeg source archive for this version:
+  https://repo1.maven.org/maven2/io/put/media3-ffmpeg-decoder/1.11.1+2/media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz
+
+The distributed AAR contains the FFmpeg LGPL text, build manifest and third-party notices under META-INF/media3-ffmpeg-decoder/.
+
+LibVLC for Android 3.7.8
+Copyright (C) VideoLAN and VLC authors.
+The LibVLC Android engine is licensed under the GNU Lesser General Public License, version 2.1 (LGPL-2.1-or-later).
+Source: https://code.videolan.org/videolan/libvlcjni
+License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+Artifact: org.videolan.android:libvlc-all:3.7.8 (Maven Central).
+
+SmoothMotion Android frame interpolation engine (vendored and modified)
+- Original project: https://github.com/Ivorisnoob/smoothmotion-android
+- License: Apache License 2.0; see LICENSE-SMOOTHMOTION-APACHE-2.0.txt.
+- Modifications in CinemaFlow: HDR interpolation remains enabled using high-precision FP16 textures; Dolby Vision Profile 8 is not blocked by the HDR governor; reference textures preserve HDR precision.
