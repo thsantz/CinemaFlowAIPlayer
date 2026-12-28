@@ -158,12 +158,9 @@ private fun CinemaFlowApp() {
         } else {
             BackHandler { videoUri = null }
             if (videoMimeType == MimeTypes.VIDEO_PS || videoMimeType == "application/x-cinemaflow-dvd-iso") {
-                DvdPlaybackRouter(
-                    uri = videoUri!!,
-                    mediaMimeType = videoMimeType,
+                DvdPlaybackRouter(uri = videoUri!!, mediaMimeType = videoMimeType,
                     onBack = { videoUri = null },
-                    onError = { message -> errorMessage = message; videoUri = null }
-                )
+                    onError = { message -> errorMessage = message; videoUri = null })
             } else {
                 CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, forceLibVlcFallback = forceLibVlcFallback, onBack = { videoUri = null },
                     onError = { message ->
@@ -350,45 +347,26 @@ private fun DvdPlaybackRouter(
     val context = LocalContext.current
     val isIso = mediaMimeType == "application/x-cinemaflow-dvd-iso"
     var backend by remember(uri) { mutableStateOf("MPV") }
-
     Box(Modifier.fillMaxSize()) {
         when (backend) {
-            "MPV" -> MpvDvdCinemaPlayer(
-                uri = uri,
-                isoMode = isIso,
-                onBack = onBack,
-                onError = { message ->
-                    DiagnosticsLogger.record("DVD_BACKEND_FALLBACK", "mpv failed; switching to LibVLC; iso=" + isIso + "; reason=" + message)
-                    backend = "LIBVLC"
+            "MPV" -> MpvDvdCinemaPlayer(uri, isIso, onBack) {
+                DiagnosticsLogger.record("DVD_BACKEND_FALLBACK", "mpv failed; switching to LibVLC; iso=" + isIso)
+                backend = "LIBVLC"
+            }
+            "LIBVLC" -> LibVlcCinemaPlayer(uri, isIso, onBack) { message ->
+                if (!isIso) backend = "MEDIA3"
+                else {
+                    DiagnosticsLogger.record("DVD_ISO_ALL_ENGINES_FAILED", message)
+                    onError("mpv e LibVLC não conseguiram abrir este ISO. Você ainda pode encaminhá-lo a outro aplicativo compatível.")
                 }
-            )
-            "LIBVLC" -> LibVlcCinemaPlayer(
-                uri = uri,
-                isoMode = isIso,
-                onBack = onBack,
-                onError = { message ->
-                    if (!isIso) {
-                        DiagnosticsLogger.record("DVD_BACKEND_FALLBACK", "LibVLC failed; switching to Media3; reason=" + message)
-                        backend = "MEDIA3"
-                    } else {
-                        DiagnosticsLogger.record("DVD_ISO_ALL_ENGINES_FAILED", message)
-                        onError("mpv e LibVLC não conseguiram abrir este ISO. Você ainda pode encaminhá-lo a outro aplicativo compatível.")
-                    }
-                }
-            )
+            }
             else -> CinemaPlayer(
-                uri = uri,
-                mediaMimeType = MimeTypes.VIDEO_PS,
-                forceLibVlcFallback = false,
-                dvdMedia3Backend = true,
+                uri = uri, mediaMimeType = MimeTypes.VIDEO_PS,
+                forceLibVlcFallback = false, dvdMedia3Backend = true,
                 onBack = onBack,
-                onError = { message ->
-                    DiagnosticsLogger.record("DVD_BACKEND_ERROR", "Media3 VOB alternative failed; reason=" + message)
-                    backend = "MPV"
-                }
+                onError = { backend = "MPV" }
             )
         }
-
         Row(
             Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp)
                 .background(Color(0xCC101827), RoundedCornerShape(14.dp))
@@ -408,13 +386,10 @@ private fun DvdPlaybackRouter(
                             DiagnosticsLogger.record("DVD_EXTERNAL_PLAYER", "chooser launched; format=ISO")
                         }.onFailure { onError("Nenhum aplicativo externo aceitou abrir este ISO.") }
                     }
-                } else {
-                    backend = when (backend) {
-                        "MPV" -> "LIBVLC"
-                        "LIBVLC" -> "MEDIA3"
-                        else -> "MPV"
-                    }
-                    DiagnosticsLogger.record("DVD_BACKEND_SWITCH", "format=VOB; backend=" + backend)
+                } else backend = when (backend) {
+                    "MPV" -> "LIBVLC"
+                    "LIBVLC" -> "MEDIA3"
+                    else -> "MPV"
                 }
             }) {
                 Text(
@@ -424,11 +399,728 @@ private fun DvdPlaybackRouter(
                         "LIBVLC" -> "TESTAR MEDIA3"
                         else -> "VOLTAR MPV"
                     },
-                    color = Color(0xFF63E4F2),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
+                    color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold
                 )
             }
         }
     }
+}
+@Composable
+private fun CinemaPlayer(
+    uri: Uri,
+    mediaMimeType: String?,
+    forceLibVlcFallback: Boolean,
+    dvdMedia3Backend: Boolean = false,
+    onBack: () -> Unit,
+    onError: (String) -> Unit
+) {
+    if (!dvdMedia3Backend && (forceLibVlcFallback || mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso")) {
+        DvdPlaybackRouter(uri = uri, mediaMimeType = mediaMimeType,
+            onBack = onBack, onError = onError)
+        return
+    }
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    val trackSelector = remember(context) { DefaultTrackSelector(context) }
+    val deviceProfile = remember(context) { DeviceProfile.read(context) }
+    val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
+    var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
+    var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
+    val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
+    var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
+    var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var stereoCompatibility by remember(uri) { mutableStateOf(true) }
+    var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
+    var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
+    var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
+    var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
+    var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
+    val colorGradeEffect = remember(uri) { ColorGradeEffect() }
+    var speedMenu by remember { mutableStateOf(false) }
+    var subtitleMenu by remember { mutableStateOf(false) }
+    var aspectMenu by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(false) }
+    var settingsVisible by remember { mutableStateOf(false) }
+    var showMediaInfo by remember(uri) { mutableStateOf(false) }
+    var currentPosition by remember(uri) { mutableLongStateOf(0L) }
+    var totalDuration by remember(uri) { mutableLongStateOf(0L) }
+    var scrubPosition by remember(uri) { mutableFloatStateOf(0f) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var isPlaying by remember(uri) { mutableStateOf(true) }
+    var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
+    var resumeWhenReady by remember(uri) { mutableStateOf(true) }
+
+    // Keep the decoder alive across rotation: the Activity declares orientation config changes.
+    DisposableEffect(activity) {
+        val decor = activity?.window?.decorView
+        val oldFlags = decor?.systemUiVisibility ?: 0
+        decor?.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            )
+        onDispose {
+            decor?.systemUiVisibility = oldFlags
+        }
+    }
+
+    // Color processing is intentionally bypassed to preserve decoded source values.
+
+    LaunchedEffect(stereoCompatibility) {
+        val params = trackSelector.buildUponParameters()
+        if (stereoCompatibility) params.setMaxAudioChannelCount(2)
+        else params.setMaxAudioChannelCount(8)
+        trackSelector.parameters = params.build()
+        DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
+    }
+
+    LaunchedEffect(subtitlesDisabled) {
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesDisabled)
+            .build()
+        DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
+    }
+
+    val player = remember(uri, trackSelector) {
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val builtPlayer = ExoPlayer.Builder(context)
+            .setRenderersFactory(renderersFactory)
+            .setTrackSelector(trackSelector)
+            .build()
+        builtPlayer.setHandleAudioBecomingNoisy(true)
+        builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        builtPlayer.volume = 1f
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (mediaMimeType != null) setMimeType(mediaMimeType)
+        }.build()
+        builtPlayer.setMediaItem(mediaItem)
+        DiagnosticsLogger.record("AUDIO_OUTPUT_CONFIG", "volume=${builtPlayer.volume}; audioAttributes=DEFAULT; focus=true; preferredChannels=${if (stereoCompatibility) 2 else 8}")
+        if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
+        builtPlayer.playWhenReady = resumeWhenReady
+        builtPlayer.prepare()
+        builtPlayer
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            delay(10_000)
+            DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}")
+        }
+    }
+    // Audio formats may arrive after the initial tracks callback; log changes as the decoder settles.
+    LaunchedEffect(player) {
+        var lastAudioSignature = ""
+        while (true) {
+            val audio = player.audioFormat
+            val candidates = player.currentTracks.groups
+                .filter { it.type == C.TRACK_TYPE_AUDIO }
+                .flatMap { group ->
+                    (0 until group.length).map { index ->
+                        val format = group.getTrackFormat(index)
+                        "selected=${group.isTrackSelected(index)},supported=${group.isTrackSupported(index)}," +
+                            "lang=${format.language ?: "und"},mime=${format.sampleMimeType ?: "?"}," +
+                            "codecs=${format.codecs ?: "?"},channels=${format.channelCount}," +
+                            "sampleRate=${format.sampleRate},bitrate=${format.bitrate}"
+                    }
+                }
+            val signature = "active=${audio?.sampleMimeType}/${audio?.codecs}/${audio?.channelCount}ch/${audio?.sampleRate}Hz; candidates=${candidates.joinToString(" || ")}"
+            if (signature != lastAudioSignature) {
+                DiagnosticsLogger.record("AUDIO_TRACK_STATE", signature)
+                lastAudioSignature = signature
+            }
+            delay(1_000)
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            if (!isScrubbing) {
+                currentPosition = player.currentPosition.coerceAtLeast(0L)
+                totalDuration = player.duration.takeIf { it > 0L } ?: 0L
+                scrubPosition = if (totalDuration > 0L) currentPosition.toFloat() / totalDuration else 0f
+            }
+            isPlaying = player.isPlaying
+            delay(350)
+        }
+    }
+
+    LaunchedEffect(controlsVisible, settingsVisible, isPlaying, playbackState) {
+        if (controlsVisible && isPlaying) {
+            delay(5000)
+            controlsVisible = false
+            settingsVisible = false
+        }
+    }
+
+    LaunchedEffect(playbackSpeed, player) {
+        player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(playbackSpeed))
+    }
+
+    DisposableEffect(activity, player) {
+        val window = activity?.window
+        val wasKeepingScreenOn = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        fun updateScreenAwake() {
+            val shouldStayAwake = player.playWhenReady &&
+                player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED
+            if (shouldStayAwake) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else if (wasKeepingScreenOn != true) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        val wakeListener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) = updateScreenAwake()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateScreenAwake()
+            override fun onPlaybackStateChanged(playbackState: Int) = updateScreenAwake()
+        }
+        player.addListener(wakeListener)
+        updateScreenAwake()
+        onDispose {
+            player.removeListener(wakeListener)
+            if (wasKeepingScreenOn == true) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            private fun updateStreamInfo() {
+                val video = player.videoFormat
+                val audio = player.audioFormat
+                val transfer = video?.colorInfo?.colorTransfer
+                val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
+                val colorInfo = video?.colorInfo
+                val sourceHdr = when {
+                    codec.startsWith("dvhe") || codec.startsWith("dvh1") -> {
+                        val profile = Regex("\\.(\\d{2})").find(codec)?.groupValues?.getOrNull(1)
+                        if (profile != null) "Dolby Vision • perfil $profile" else "Dolby Vision"
+                    }
+                    codec.contains("hdr10+") || codec.contains("smpte2094") -> "HDR10+ • metadados dinâmicos"
+                    transfer == C.COLOR_TRANSFER_ST2084 ->
+                        if (colorInfo?.hdrStaticInfo != null) "HDR10/PQ • ST 2084 • metadados estáticos"
+                        else "HDR PQ • ST 2084"
+                    transfer == C.COLOR_TRANSFER_HLG -> "HLG • Hybrid Log-Gamma"
+                    video == null -> "Aguardando identificação do vídeo"
+                    else -> "SDR • sem sinal HDR reconhecido"
+                }
+                val videoText = if (video != null && video.width > 0 && video.height > 0) {
+                    val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
+                    val codecLabel = video.codecs ?: video.sampleMimeType ?: "vídeo"
+                    video.width.toString() + "×" + video.height + fps + " • " + codecLabel
+                } else "Vídeo: aguardando formato"
+                val audioText = audio?.let {
+                    val channels = if (it.channelCount > 0) " • " + it.channelCount + " canais" else ""
+                    val rate = if (it.sampleRate > 0) " • " + it.sampleRate + " Hz" else ""
+                    val audioCodec = when {
+                        it.codecs?.contains("ec-3", ignoreCase = true) == true -> "E-AC-3 (Atmos depende do decoder)"
+                        it.codecs?.contains("ac-3", ignoreCase = true) == true -> "AC-3"
+                        else -> it.sampleMimeType ?: it.codecs ?: "áudio"
+                    }
+                    audioCodec + channels + rate
+                } ?: "Áudio: faixa ainda não selecionada"
+                streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
+                    " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
+                    "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
+                DiagnosticsLogger.record("PLAYER_STATE", "state=$state (${stateLabel(state)}); positionMs=${player.currentPosition}; durationMs=${player.duration}")
+            }
+            override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                DiagnosticsLogger.record("PLAYBACK", "isPlaying=$isPlayingNow; positionMs=${player.currentPosition}; speed=${player.playbackParameters.speed}")
+            }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                updateStreamInfo()
+                val trackDetails = tracks.groups.joinToString(separator = " || ") { group ->
+                    val kind = when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> "VIDEO"
+                        C.TRACK_TYPE_AUDIO -> "AUDIO"
+                        C.TRACK_TYPE_TEXT -> "TEXT"
+                        else -> "TYPE_${group.type}"
+                    }
+                    val entries = (0 until group.length).joinToString(";") { index ->
+                        val format = group.getTrackFormat(index)
+                        val selected = group.isTrackSelected(index)
+                        val supported = group.isTrackSupported(index)
+                        "${if (selected) "*" else ""}${format.language ?: "und"}:${format.sampleMimeType ?: format.codecs ?: "unknown"}:${format.channelCount}ch:${if (supported) "supported" else "unsupported"}"
+                    }
+                    "$kind[$entries]"
+                }
+                DiagnosticsLogger.record(
+                    "TRACKS",
+                    "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
+                )
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateStreamInfo() }
+            override fun onPlayerError(error: PlaybackException) {
+                DiagnosticsLogger.record("MEDIA3_PLAYER_ERROR", "code=${error.errorCode}; name=${error.errorCodeName}; message=${error.message}\ncause=${error.cause}\n${error.stackTraceToString()}")
+                onError("Não foi possível reproduzir este arquivo: " + error.errorCodeName)
+            }
+        }
+        val decoderAnalytics = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializationDurationMs: Long
+            ) {
+                val format = player.videoFormat
+                DiagnosticsLogger.record(
+                    "VIDEO_DECODER_INITIALIZED",
+                    "decoder=$decoderName; initMs=$initializationDurationMs; mime=${format?.sampleMimeType}; codecs=${format?.codecs}; size=${format?.width}x${format?.height}; transfer=${format?.colorInfo?.colorTransfer}; colorSpace=${format?.colorInfo?.colorSpace}; colorRange=${format?.colorInfo?.colorRange}"
+                )
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializationDurationMs: Long
+            ) {
+                val format = player.audioFormat
+                DiagnosticsLogger.record(
+                    "AUDIO_DECODER_INITIALIZED",
+                    "decoder=$decoderName; initMs=$initializationDurationMs; mime=${format?.sampleMimeType}; codecs=${format?.codecs}; channels=${format?.channelCount}; sampleRate=${format?.sampleRate}"
+                )
+            }
+        }
+        player.addAnalyticsListener(decoderAnalytics)
+        player.addListener(listener)
+        DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; backend=Media3; audioFallback=FFmpeg; hdr=source-passthrough")
+        onDispose {
+            DiagnosticsLogger.record("PLAYER_RELEASE", "positionMs=${player.currentPosition}; state=${player.playbackState}; playWhenReady=${player.playWhenReady}")
+            resumePositionMs = player.currentPosition
+            resumeWhenReady = player.playWhenReady
+            player.removeListener(listener)
+            player.removeAnalyticsListener(decoderAnalytics)
+            player.release()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    this.player = player
+                    useController = false
+                    resizeMode = aspectMode
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                }
+            },
+            update = { view ->
+                if (view.player !== player) {
+                    view.player = player
+                }
+                view.resizeMode = aspectMode
+            },
+            onRelease = { view ->
+                view.player = null
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Captura toques sobre a superfície nativa do vídeo. Os controles Compose ficam acima desta camada.
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                detectTapGestures {
+                    controlsVisible = !controlsVisible
+                    if (!controlsVisible) settingsVisible = false
+                }
+            }
+        )
+
+        if (controlsVisible) {
+            Row(
+                Modifier.align(Alignment.Center).background(Color(0x99070B14), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(26.dp)
+            ) {
+                IconButton(onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }) {
+                    Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = { if (player.isPlaying) player.pause() else player.play() },
+                    modifier = Modifier.size(58.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))) {
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (isPlaying) "Pausar" else "Reproduzir", tint = Color(0xFF07121C),
+                        modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = { player.seekTo((player.currentPosition + 10_000L).coerceAtMost(totalDuration.takeIf { it > 0 } ?: Long.MAX_VALUE)) }) {
+                    Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF20A101C))))
+                    .padding(start = 22.dp, end = 22.dp, top = 26.dp, bottom = 18.dp)
+            ) {
+                Slider(
+                    value = scrubPosition.coerceIn(0f, 1f),
+                    onValueChange = {
+                        isScrubbing = true
+                        scrubPosition = it
+                    },
+                    onValueChangeFinished = {
+                        if (totalDuration > 0L) player.seekTo((scrubPosition * totalDuration).toLong())
+                        isScrubbing = false
+                    },
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color(0xFF63E4F2),
+                        inactiveTrackColor = Color(0x665D718C),
+                        activeTickColor = Color.Transparent,
+                        inactiveTickColor = Color.Transparent
+                    )
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatPlaybackTime(if (isScrubbing) (scrubPosition * totalDuration).toLong() else currentPosition),
+                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text(if (totalDuration > 0L) "CINEMAFLOW" else "CARREGANDO…",
+                        color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatPlaybackTime(totalDuration), color = Color(0xFFB7C4D6), fontSize = 12.sp)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box {
+                        TextButton(onClick = { subtitleMenu = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                            Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = subtitleMenu, onDismissRequest = { subtitleMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Desativar legendas") },
+                                onClick = {
+                                    subtitlesDisabled = true
+                                    trackSelector.parameters = trackSelector.buildUponParameters()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                    subtitleMenu = false
+                                    DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=true; source=playback_bar")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Selecionar faixa…") },
+                                onClick = {
+                                    subtitlesDisabled = false
+                                    trackSelector.parameters = trackSelector.buildUponParameters()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+                                    subtitleMenu = false
+                                    TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
+                                }
+                            )
+                        }
+                    }
+                    Box {
+                        val aspectLabel = when (aspectMode) {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "TELA: CORTAR"
+                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "TELA: ESTICAR"
+                            else -> "TELA: AJUSTAR"
+                        }
+                        TextButton(onClick = { aspectMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(aspectLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
+                            listOf(
+                                "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                                "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            ).forEach { (label, mode) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, color = if (aspectMode == mode) Color(0xFF168C9A) else Color.Unspecified) },
+                                    onClick = { aspectMode = mode; aspectMenu = false }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        showMediaInfo = !showMediaInfo
+                        DiagnosticsLogger.record("MEDIA_INFO_OVERLAY", "visible=$showMediaInfo")
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text(if (showMediaInfo) "INFO: LIGADA" else "INFO DO VÍDEO",
+                            color = if (showMediaInfo) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Text("Toque na tela para ocultar os controles",
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
+                color = Color(0x99FFFFFF), fontSize = 9.sp)
+        }
+
+        if (showMediaInfo) {
+            Column(
+                Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 18.dp, end = 14.dp)
+                    .fillMaxWidth(0.72f).widthIn(max = 520.dp).heightIn(max = 560.dp)
+                    .background(Color(0xE6101722), RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("INFORMAÇÕES DO VÍDEO", color = Color(0xFF63E4F2), fontSize = 10.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
+                }
+                Text(buildDetailedMediaInfo(player, uri, mediaMimeType), color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        }
+
+        if (controlsVisible) {
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 14.dp)
+                    .widthIn(max = 360.dp).heightIn(max = 620.dp)
+                    .background(Color(0xD9101722), RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("CINEMAFLOW", color = Color(0xFF63E4F2), fontSize = 10.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { settingsVisible = !settingsVisible },
+                        modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Tune, "Configurações de reprodução", tint = Color.White)
+                    }
+                    TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                        Text("FECHAR", color = Color.White, fontSize = 10.sp)
+                    }
+                }
+                if (settingsVisible) {
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            TextButton(onClick = { speedMenu = true }) {
+                                Text("VELOCIDADE  " + String.format(java.util.Locale.US, "%.2fx", playbackSpeed),
+                                    color = Color.White, fontSize = 10.sp)
+                            }
+                            DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                                listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { speed ->
+                                    DropdownMenuItem(
+                                        text = { Text(String.format(java.util.Locale.US, "%.2fx", speed)) },
+                                        onClick = { playbackSpeed = speed; speedMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Processamento de cor desativado para preservar as cores e a faixa dinâmica do arquivo.", color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = stereoCompatibility,
+                            onCheckedChange = { stereoCompatibility = it },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Priorizar faixas estéreo (2.0)", color = Color.White, fontSize = 10.sp)
+                    }
+                    Text("Se o áudio multicanal falhar, ative esta opção e escolha uma faixa estéreo, se existir.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text("CODECS DISPONÍVEIS NO APARELHO", color = Color(0xFF9B8CFF),
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Text(audioCodecReport.available.joinToString(" • ").ifBlank { "Nenhum decoder listado pelo Android" },
+                        color = Color.White, fontSize = 9.sp, lineHeight = 13.sp)
+                    Text("Inventário do Android: AAC, MP3, FLAC, Opus, Vorbis, PCM, AC-3, E-AC-3/Atmos, DTS, DTS-HD, TrueHD e outros são verificados. Só aparecem os decodificadores realmente anunciados pelo aparelho; isso não garante todos os perfis ou canais.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    HorizontalDivider(color = Color(0x334D647E))
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = subtitlesDisabled,
+                            onCheckedChange = { subtitlesDisabled = it },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Desativar todas as legendas", color = Color.White, fontSize = 10.sp)
+                    }
+                    Text("HDR em modo automático: o player preserva o sinal original quando o decodificador e a tela oferecem suporte.", color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
+                    Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
+                }
+            }
+        }
+
+        if (playbackState == Player.STATE_BUFFERING) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(38.dp),
+                color = Color(0xFF63E4F2), strokeWidth = 3.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageAdjustmentSlider(
+    label: String,
+    value: Float,
+    valueLabel: String,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            Text(valueLabel, color = Color(0xFF63E4F2), fontSize = 9.sp,
+                fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth().height(25.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = Color(0xFF63E4F2),
+                activeTrackColor = Color(0xFF63E4F2),
+                inactiveTrackColor = Color(0x665D718C)
+            )
+        )
+    }
+}
+
+
+private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?): String {
+    val tracks = player.currentTracks.groups
+    fun selectedFormat(type: Int): androidx.media3.common.Format? {
+        for (group in tracks) {
+            if (group.type != type) continue
+            for (index in 0 until group.length) {
+                if (group.isTrackSelected(index)) return group.getTrackFormat(index)
+            }
+        }
+        return null
+    }
+    val video = selectedFormat(C.TRACK_TYPE_VIDEO)
+    val audio = selectedFormat(C.TRACK_TYPE_AUDIO)
+    val metadata = player.currentMediaItem?.mediaMetadata
+    val audioTracks = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+    val textTracks = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
+
+    fun trackLines(groups: List<androidx.media3.common.Tracks.Group>): String =
+        groups.flatMap { group ->
+            (0 until group.length).map { index ->
+                val f = group.getTrackFormat(index)
+                val selected = if (group.isTrackSelected(index)) " • ATIVA" else ""
+                val supported = if (group.isTrackSupported(index)) "compatível" else "não suportada"
+                buildString {
+                    append("  - ")
+                    append(f.language ?: "idioma não informado")
+                    append(" • ")
+                    append(f.label ?: f.sampleMimeType ?: f.codecs ?: "formato desconhecido")
+                    if (!f.codecs.isNullOrBlank()) append(" • ${f.codecs}")
+                    if (f.channelCount > 0) append(" • ${f.channelCount} canais")
+                    if (f.sampleRate > 0) append(" • ${f.sampleRate} Hz")
+                    if (f.averageBitrate > 0) append(" • ${f.averageBitrate / 1000} kb/s")
+                    append(" • $supported$selected")
+                }
+            }
+        }.joinToString("\n").ifBlank { "  - Nenhuma faixa encontrada" }
+
+    return buildString {
+        appendLine("ARQUIVO")
+        appendLine("Nome: ${uri.lastPathSegment?.substringAfterLast('/') ?: "não informado"}")
+        appendLine("Origem: ${uri.scheme ?: "?"} • MIME: ${sourceMime ?: "automático/não informado"}")
+        appendLine("Título: ${metadata?.title ?: "não informado"}")
+        appendLine("Duração: ${player.duration.takeIf { it > 0 }?.let { formatPlaybackTime(it) } ?: "não identificada"}")
+        appendLine("Posição: ${formatPlaybackTime(player.currentPosition)} • Velocidade: ${String.format(java.util.Locale.US, "%.2f", player.playbackParameters.speed)}x")
+        appendLine()
+        appendLine("VÍDEO")
+        appendLine(if (video != null) {
+            buildString {
+                append("${video.width} × ${video.height}")
+                if (video.frameRate > 0f) append(" • ${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
+                appendLine()
+                append("Codec/MIME: ${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
+                if (video.averageBitrate > 0) append(" • ${video.averageBitrate / 1000} kb/s")
+                appendLine()
+                val color = video.colorInfo
+                val codecId = video.codecs?.lowercase(java.util.Locale.US).orEmpty()
+                val hdrType = when {
+                    codecId.startsWith("dvhe") || codecId.startsWith("dvh1") -> {
+                        val profile = Regex("\\.(\\d{2})").find(codecId)?.groupValues?.getOrNull(1)
+                        if (profile != null) "Dolby Vision • perfil $profile" else "Dolby Vision"
+                    }
+                    codecId.contains("hdr10+") || codecId.contains("smpte2094") -> "HDR10+ • metadados dinâmicos"
+                    color?.colorTransfer == C.COLOR_TRANSFER_ST2084 ->
+                        if (color.hdrStaticInfo != null) "HDR10/PQ • ST 2084" else "HDR PQ • ST 2084"
+                    color?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG • Hybrid Log-Gamma"
+                    else -> "SDR • sem sinal HDR reconhecido"
+                }
+                appendLine("Tipo de HDR: $hdrType")
+                append("Cor: ${if (color != null) "espaço=${color.colorSpace}, faixa=${color.colorRange}, transferência=${color.colorTransfer}" else "metadados não informados"}")
+                append(" • rotação=${video.rotationDegrees}°")
+            }
+        } else "Aguardando formato de vídeo")
+        appendLine()
+        appendLine("ÁUDIO ATIVO")
+        appendLine(if (audio != null) {
+            buildString {
+                append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
+                append(" • ${audio.channelCount} canais • ${audio.sampleRate} Hz")
+                if (audio.averageBitrate > 0) append(" • ${audio.averageBitrate / 1000} kb/s")
+                append(" • ${audio.language ?: "idioma não informado"}")
+            }
+        } else "Nenhuma faixa ativa")
+        appendLine()
+        appendLine("TODAS AS FAIXAS DE ÁUDIO")
+        appendLine(trackLines(audioTracks))
+        appendLine()
+        appendLine("LEGENDAS")
+        appendLine("Legendas desativadas: ${player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
+        appendLine(trackLines(textTracks))
+        appendLine()
+        appendLine("ESTADO DO PLAYER")
+        appendLine("Reproduzindo: ${player.isPlaying} • Estado: ${stateLabel(player.playbackState)}")
+        appendLine("Volume: ${String.format(java.util.Locale.US, "%.2f", player.volume)} • Grupos de faixas: ${tracks.size}")
+    }
+}
+
+private fun signedPercent(value: Float): String =
+    (if (value > 0f) "+" else "") + value.toInt() + "%"
+
+private fun stateLabel(state: Int): String = when (state) {
+    Player.STATE_BUFFERING -> "Carregando vídeo…"
+    Player.STATE_READY -> "Pronto • reprodução ativa"
+    Player.STATE_ENDED -> "Reprodução concluída"
+    else -> "Preparando mecanismo de reprodução…"
+}
+
+@Composable
+private fun EngineRow(title: String, subtitle: String, state: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Color(0xFF9EADC0), fontSize = 12.sp)
+        }
+        Text(state, color = Color(0xFF77D8FF), fontSize = 10.sp,
+            fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun formatPlaybackTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val seconds = totalSeconds % 60
+    val minutes = (totalSeconds / 60) % 60
+    val hours = totalSeconds / 3600
+    return if (hours > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
 }
