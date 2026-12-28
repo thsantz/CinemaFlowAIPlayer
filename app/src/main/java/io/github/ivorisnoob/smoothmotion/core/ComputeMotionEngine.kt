@@ -1581,7 +1581,15 @@ internal object ComputeMotionPlan {
 
     fun levels(width: Int, height: Int): List<ComputeMotionEngine.Size> {
         val longSide = max(width, height).coerceAtLeast(1)
-        val scale = minOf(1f, LEVEL0_LONG_SIDE.toFloat() / longSide)
+        // 4K+ sources get a smaller motion-analysis pyramid. The final
+        // interpolation still renders at the source resolution; only the
+        // expensive motion search is reduced, which bounds per-pair compute.
+        val analysisLongSide = if (width.toLong() * height >= 8_000_000L) {
+            256
+        } else {
+            LEVEL0_LONG_SIDE
+        }
+        val scale = minOf(1f, analysisLongSide.toFloat() / longSide)
         var w = max(16, (width * scale).roundToInt())
         var h = max(16, (height * scale).roundToInt())
         val out = ArrayList<ComputeMotionEngine.Size>()
