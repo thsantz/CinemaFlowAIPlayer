@@ -98,6 +98,7 @@ private fun CinemaFlowApp() {
     val context = LocalContext.current
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var videoMimeType by remember { mutableStateOf<String?>(null) }
+    var forceLibVlcFallback by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -108,6 +109,7 @@ private fun CinemaFlowApp() {
                 )
             }
             errorMessage = null
+            forceLibVlcFallback = false
             scope.launch {
                 try {
                     val displayName = DvdIsoSupport.displayName(context, uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
@@ -155,8 +157,17 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, onBack = { videoUri = null },
-                onError = { errorMessage = it; videoUri = null })
+            CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, forceLibVlcFallback = forceLibVlcFallback, onBack = { videoUri = null },
+                onError = { message ->
+                    if (!forceLibVlcFallback && videoMimeType != MimeTypes.VIDEO_PS && videoMimeType != "application/x-cinemaflow-dvd-iso") {
+                        forceLibVlcFallback = true
+                        errorMessage = "Falha no decodificador principal. Tentando mecanismo alternativo…"
+                        DiagnosticsLogger.record("BACKEND_FALLBACK", "Media3 failed; retrying same URI with LibVLC; reason=$message")
+                    } else {
+                        errorMessage = message
+                        videoUri = null
+                    }
+                })
         }
     }
 }
@@ -325,10 +336,11 @@ private fun FeatureChip(label: String, tint: Color) {
 private fun CinemaPlayer(
     uri: Uri,
     mediaMimeType: String?,
+    forceLibVlcFallback: Boolean,
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
-    if (mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso") {
+    if (forceLibVlcFallback || mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso") {
         LibVlcCinemaPlayer(uri = uri, isoMode = mediaMimeType == "application/x-cinemaflow-dvd-iso",
             onBack = onBack, onError = onError)
         return
