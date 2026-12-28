@@ -331,17 +331,91 @@ private fun FeatureChip(label: String, tint: Color) {
     }
 }
 
+@Composable
+private fun DvdPlaybackRouter(
+    uri: Uri,
+    mediaMimeType: String?,
+    onBack: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val isIso = mediaMimeType == "application/x-cinemaflow-dvd-iso"
+    var backend by remember(uri) { mutableStateOf("LIBVLC") }
+
+    Box(Modifier.fillMaxSize()) {
+        if (backend == "LIBVLC") {
+            LibVlcCinemaPlayer(
+                uri = uri,
+                isoMode = isIso,
+                onBack = onBack,
+                onError = { message ->
+                    if (!isIso) {
+                        DiagnosticsLogger.record("DVD_BACKEND_FALLBACK", "LibVLC failed for VOB; switching to Media3; reason=$message")
+                        backend = "MEDIA3"
+                    } else onError(message)
+                }
+            )
+        } else {
+            CinemaPlayer(
+                uri = uri,
+                mediaMimeType = MimeTypes.VIDEO_PS,
+                forceLibVlcFallback = false,
+                dvdMedia3Backend = true,
+                onBack = onBack,
+                onError = { message ->
+                    DiagnosticsLogger.record("DVD_BACKEND_ERROR", "Media3 VOB alternative failed; reason=$message")
+                    backend = "LIBVLC"
+                    onError("O Media3 não conseguiu abrir este VOB. Você pode voltar ao LibVLC ou tentar novamente.")
+                }
+            )
+        }
+
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp)
+                .background(Color(0xCC101827), RoundedCornerShape(14.dp))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = {
+                if (isIso) {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/x-cd-image")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, "Abrir DVD ISO com"))
+                        DiagnosticsLogger.record("DVD_EXTERNAL_PLAYER", "chooser launched; format=ISO")
+                    }.onFailure {
+                        onError("Nenhum aplicativo externo aceitou abrir este ISO.")
+                    }
+                } else {
+                    backend = if (backend == "LIBVLC") "MEDIA3" else "LIBVLC"
+                    DiagnosticsLogger.record("DVD_BACKEND_SWITCH", "format=VOB; backend=$backend")
+                }
+            }) {
+                Text(
+                    if (isIso) "OUTRO PLAYER" else if (backend == "LIBVLC") "TESTAR MEDIA3" else "VOLTAR LIBVLC",
+                    color = Color(0xFF63E4F2),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
 @OptIn(UnstableApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun CinemaPlayer(
     uri: Uri,
     mediaMimeType: String?,
     forceLibVlcFallback: Boolean,
+    dvdMedia3Backend: Boolean = false,
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
-    if (forceLibVlcFallback || mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso") {
-        LibVlcCinemaPlayer(uri = uri, isoMode = mediaMimeType == "application/x-cinemaflow-dvd-iso",
+    if (!dvdMedia3Backend && (forceLibVlcFallback || mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso")) {
+        DvdPlaybackRouter(uri = uri, mediaMimeType = mediaMimeType,
             onBack = onBack, onError = onError)
         return
     }
