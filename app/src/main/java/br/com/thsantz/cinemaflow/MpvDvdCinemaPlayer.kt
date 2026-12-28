@@ -417,6 +417,28 @@ internal fun MpvDvdCinemaPlayer(
                     .background(Color(0xF20A101C))
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
+                if (isoMode) {
+                    // Keep DVD navigation as a dedicated, full-width action so it cannot
+                    // disappear between transport controls on narrower displays.
+                    Button(
+                        onClick = {
+                            runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "command failed") }
+                            dvdNavigationVisible = true
+                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=root-menu; loaded=$loaded")
+                        },
+                        enabled = loaded,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF123746),
+                            contentColor = Color(0xFF63E4F2)
+                        )
+                    ) {
+                        Icon(Icons.Default.Menu, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("ABRIR MENU DO DVD  •  CAPÍTULOS / EXTRAS", fontWeight = FontWeight.Bold)
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -438,20 +460,6 @@ internal fun MpvDvdCinemaPlayer(
                     }
                     IconButton(onClick = { engine?.command(arrayOf("seek", "10", "relative")) }, enabled = loaded) {
                         Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
-                    }
-                    if (isoMode) {
-                        TextButton(
-                            onClick = {
-                                engine?.command(arrayOf("discnav", "menu"))
-                                dvdNavigationVisible = true
-                            },
-                            enabled = loaded,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(Icons.Default.Menu, null, tint = Color(0xFF63E4F2), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("MENU DVD", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
                     }
                     TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
                         enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
