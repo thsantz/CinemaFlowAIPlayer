@@ -229,12 +229,10 @@ public class SmoothMotion private constructor(
             currentVideoId = "${p.currentMediaItemIndex}|${item?.mediaId}|${item?.localConfiguration?.uri}",
             qualityKey = format?.let { "${it.id}|${it.width}x${it.height}|${it.frameRate}|${it.bitrate}" },
             isLive = p.isCurrentMediaItemLive,
-            // Dolby Vision Profile 8 carries an HDR10-compatible base layer. Keep the
-            // HDR signal/FP16 pipeline, but do not let the HDR governor disable motion.
-            isHdr = ColorInfo.isTransferHdr(format?.colorInfo) &&
-                !format?.codecs?.lowercase(java.util.Locale.US).orEmpty().let {
-                    it.startsWith("dvhe.08") || it.startsWith("dvh1.08")
-                },
+            // HDR is handled by the FP16 frame path. Do not gate interpolation
+            // merely because the stream is HDR; thermal/load and decoder drop
+            // counters remain responsible for protecting playback.
+            isHdr = false,
             speed = p.playbackParameters.speed,
             isPlaying = p.isPlaying,
             positionMs = p.currentPosition,
