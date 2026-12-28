@@ -59,7 +59,6 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.effect.Presentation
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -403,9 +402,9 @@ private fun CinemaPlayer(
     }
 
     val playback = remember(uri, trackSelector, dvdUpscaleHeight) {
-        val renderersFactory = NextRenderersFactory(context)
+        val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         val builtPlayer = ExoPlayer.Builder(context)
             .setRenderersFactory(renderersFactory)
             .setTrackSelector(trackSelector)
@@ -413,7 +412,7 @@ private fun CinemaPlayer(
         builtPlayer.setHandleAudioBecomingNoisy(true)
         builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
         builtPlayer.volume = 1f
-        DiagnosticsLogger.record("MEDIA3_ENGINE", "Media3 + NextLib FFmpeg audio/video/subtitle extensions; decoderFallback=true; extensionRenderers=ON (hardware first, software fallback); audioFocus=managed")
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
