@@ -12,6 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -20,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,6 +55,11 @@ internal fun MpvDvdCinemaPlayer(
     var duration by remember(uri) { mutableFloatStateOf(0f) }
     var status by remember(uri) { mutableStateOf("Preparando mpv DVD…") }
     var controls by remember { mutableStateOf(true) }
+    var scrubbing by remember(uri) { mutableStateOf(false) }
+    var audioMenu by remember { mutableStateOf(false) }
+    var subtitleMenu by remember { mutableStateOf(false) }
+    var aspectMenu by remember { mutableStateOf(false) }
+    var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
 
     LaunchedEffect(uri, isoMode) {
         var opened: ParcelFileDescriptor? = null
@@ -243,6 +253,9 @@ internal fun MpvDvdCinemaPlayer(
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { surface }, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().pointerInput(controls) {
+            detectTapGestures { controls = !controls }
+        })
         if (!loaded) CircularProgressIndicator(
             Modifier.align(Alignment.Center).size(42.dp),
             color = Color(0xFF63E4F2), strokeWidth = 3.dp
@@ -257,38 +270,138 @@ internal fun MpvDvdCinemaPlayer(
                     Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("CINEMAFLOW • MPV DVD", color = Color(0xFF63E4F2), fontSize = 10.sp)
+                    Text("CINEMAFLOW • DVD", color = Color(0xFF63E4F2), fontSize = 10.sp)
                     Text(status, color = Color.LightGray, fontSize = 10.sp)
+                }
+                if (isoMode) {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                engine?.command(arrayOf("discnav", "menu"))
+                                DiagnosticsLogger.record("MPV_DVD_MENU_REQUEST", "action=discnav menu; iso=true")
+                            }.onFailure {
+                                DiagnosticsLogger.record("MPV_DVD_MENU_ERROR", it.stackTraceToString())
+                                status = "Não foi possível abrir o menu do DVD"
+                            }
+                        },
+                        enabled = loaded
+                    ) {
+                        Icon(Icons.Default.Menu, "Ir para o menu do DVD", tint = Color(0xFF63E4F2))
+                        Spacer(Modifier.width(4.dp))
+                        Text("MENU", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
                 Text(if (isoMode) "DVD" else "VOB", color = Color(0xFF63E4F2), fontSize = 11.sp)
             }
+            Row(
+                Modifier.align(Alignment.Center).background(Color(0x99070B14), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(26.dp)
+            ) {
+                IconButton(
+                    onClick = { engine?.command(arrayOf("seek", "-10", "relative")) },
+                    enabled = loaded
+                ) {
+                    Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                IconButton(
+                    onClick = { engine?.setPropertyBoolean("pause", playing) },
+                    enabled = loaded,
+                    modifier = Modifier.size(58.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
+                ) {
+                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (playing) "Pausar" else "Reproduzir", tint = Color(0xFF07121C),
+                        modifier = Modifier.size(34.dp))
+                }
+                IconButton(
+                    onClick = { engine?.command(arrayOf("seek", "10", "relative")) },
+                    enabled = loaded
+                ) {
+                    Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+            }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Color(0xD908101C)).padding(horizontal = 16.dp, vertical = 10.dp)
+                    .background(Color(0xF20A101C))
+                    .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 12.dp)
             ) {
                 Slider(
-                    value = if (duration > 0f) (position / duration).coerceIn(0f, 1f) else 0f,
-                    onValueChange = { fraction -> if (duration > 0f) position = fraction * duration },
+                    value = if (scrubbing) position.coerceAtLeast(0f) else position.coerceAtLeast(0f),
+                    onValueChange = { value ->
+                        scrubbing = true
+                        position = if (duration > 0f) value.coerceIn(0f, duration) else 0f
+                    },
                     onValueChangeFinished = {
                         if (duration > 0f) engine?.command(arrayOf("seek", position.toString(), "absolute"))
+                        scrubbing = false
                     },
-                    enabled = loaded && duration > 0f
+                    valueRange = 0f..(duration.takeIf { it > 0f } ?: 1f),
+                    enabled = loaded && duration > 0f,
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color(0xFF63E4F2),
+                        inactiveTrackColor = Color(0x665D718C)
+                    )
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        engine?.setPropertyBoolean("pause", playing)
-                    }) {
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            if (playing) "Pausar" else "Reproduzir", tint = Color.White)
-                    }
-                    Text(
-                        String.format(Locale.ROOT, "%02d:%02d / %02d:%02d",
-                            (position / 60).toInt(), (position % 60).toInt(),
-                            (duration / 60).toInt(), (duration % 60).toInt()),
-                        color = Color.White, fontSize = 11.sp
-                    )
+                    Text(formatDvdTime(position), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { controls = false }) { Text("OCULTAR", color = Color(0xFF63E4F2)) }
+                    Text(if (loaded) "CINEMAFLOW" else "CARREGANDO…",
+                        color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    Text(formatDvdTime(duration), color = Color(0xFFB7C4D6), fontSize = 12.sp)
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        TextButton(onClick = { audioMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = audioMenu, onDismissRequest = { audioMenu = false }) {
+                            DropdownMenuItem(text = { Text("Próxima faixa") }, onClick = {
+                                engine?.command(arrayOf("cycle", "audio")); audioMenu = false
+                            })
+                            DropdownMenuItem(text = { Text("Faixa anterior") }, onClick = {
+                                engine?.command(arrayOf("cycle", "audio", "down")); audioMenu = false
+                            })
+                        }
+                    }
+                    Box {
+                        TextButton(onClick = { subtitleMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = subtitleMenu, onDismissRequest = { subtitleMenu = false }) {
+                            DropdownMenuItem(text = { Text("Desativar legendas") }, onClick = {
+                                engine?.command(arrayOf("set", "sid", "no")); subtitleMenu = false
+                            })
+                            DropdownMenuItem(text = { Text("Próxima faixa") }, onClick = {
+                                engine?.command(arrayOf("cycle", "sid")); subtitleMenu = false
+                            })
+                        }
+                    }
+                    Box {
+                        TextButton(onClick = { aspectMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(aspectLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
+                            listOf("ORIGINAL" to "-1", "4:3" to "4:3", "16:9" to "16:9").forEach { (label, value) ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = {
+                                    engine?.setPropertyString("video-aspect-override", value)
+                                    aspectLabel = "TELA: " + label
+                                    aspectMenu = false
+                                })
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { controls = false }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("OCULTAR", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         } else {
@@ -297,4 +410,9 @@ internal fun MpvDvdCinemaPlayer(
             }
         }
     }
+}
+
+private fun formatDvdTime(seconds: Float): String {
+    val total = seconds.toInt().coerceAtLeast(0)
+    return String.format(Locale.ROOT, "%02d:%02d", total / 60, total % 60)
 }
