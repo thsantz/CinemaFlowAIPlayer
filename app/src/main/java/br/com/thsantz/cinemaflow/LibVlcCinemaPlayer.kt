@@ -3,6 +3,10 @@ package br.com.thsantz.cinemaflow
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import java.util.concurrent.atomic.AtomicReference
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -33,7 +37,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 
 /** Dedicated MPEG Program Stream backend. Media3 remains primary for modern/HDR playback. */
 @Composable
-internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) -> Unit) {
+internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -55,6 +59,11 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
         LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1000", "--network-caching=1500"))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
+    val isoDescriptor = remember(uri) { AtomicReference<ParcelFileDescriptor?>(null) }
+
+    DisposableEffect(uri) {
+        onDispose { runCatching { isoDescriptor.getAndSet(null)?.close() } }
+    }
 
     DisposableEffect(activity) {
         val window = activity?.window
@@ -115,10 +124,30 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
         val layout = videoLayout ?: return@LaunchedEffect
         try {
             mediaPlayer.attachViews(layout, null, true, false)
-            val media = Media(libVlc, uri)
-            try { mediaPlayer.setMedia(media) } finally { media.release() }
+            val media = if (isoMode) {
+                val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+                    ?: error("O provedor não disponibilizou acesso direto ao ISO.")
+                try {
+                    // DVD navigation requires random access; pipes are not valid ISO sources.
+                    Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
+                    isoDescriptor.set(descriptor)
+                    val dvdMrl = Uri.parse("dvd:///proc/self/fd/" + descriptor.fd)
+                    DiagnosticsLogger.record("DVD_ISO_DIRECT", "seekable=true; extraction=false; mrl=$dvdMrl")
+                    Media(libVlc, dvdMrl)
+                } catch (t: Throwable) {
+                    descriptor.close()
+                    throw IllegalStateException("Este provedor não permite leitura aleatória do ISO sem extração. Tente abrir o arquivo no armazenamento interno do aparelho.", t)
+                }
+            } else Media(libVlc, uri)
+            try {
+                if (isoMode) {
+                    media.addOption(":demux=dvdnav")
+                    media.addOption(":dvdnav-caching=1000")
+                }
+                mediaPlayer.setMedia(media)
+            } finally { media.release() }
             mediaPlayer.play()
-            DiagnosticsLogger.record("LIBVLC_OPEN", "uri=$uri; videoLayoutAttached=true")
+            DiagnosticsLogger.record("LIBVLC_OPEN", "uri=$uri; isoMode=$isoMode; directRead=$isoMode; videoLayoutAttached=true")
         } catch (t: Throwable) {
             DiagnosticsLogger.record("LIBVLC_OPEN_ERROR", "uri=$uri; ${t.stackTraceToString()}")
             onError("Falha ao iniciar LibVLC: ${t.message ?: t.javaClass.simpleName}")
@@ -211,7 +240,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
                     colors = SliderDefaults.colors(thumbColor = Color.White,
                         activeTrackColor = Color(0xFF63E4F2), inactiveTrackColor = Color(0x665D718C)))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatPlaybackTime(if (scrubbing) (seekValue * durationMs).toLong() else positionMs),
+                    Text(formatLibVlcPlaybackTime(if (scrubbing) (seekValue * durationMs).toLong() else positionMs),
                         color = Color.White, fontSize = 11.sp)
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { mediaPlayer.setTime((mediaPlayer.getTime() - 10_000L).coerceAtLeast(0L)) }) {
@@ -231,4 +260,14 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
             }
         }
     }
+}
+
+
+private fun formatLibVlcPlaybackTime(milliseconds: Long): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
+    val seconds = totalSeconds % 60
+    val minutes = (totalSeconds / 60) % 60
+    val hours = totalSeconds / 3600
+    return if (hours > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    else String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
 }
