@@ -118,7 +118,8 @@ private fun CinemaFlowApp() {
                         // Keep the SAF URI; LibVLC reads the seekable descriptor in place.
                         videoUri = uri
                         videoMimeType = "application/x-cinemaflow-dvd-iso"
-                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_DIRECT; name=${displayName.take(80)}; sourceMime=$mime; extraction=false; backend=libvlc-dvdnav")                    } else {
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_DIRECT; name=${displayName.take(80)}; sourceMime=$mime; extraction=false; backend=libvlc-dvdnav")
+                    } else {
                         val isVob = DvdIsoSupport.isMpegProgramStream(context, uri, displayName, mime)
                         videoMimeType = if (isVob) MimeTypes.VIDEO_PS else null
                         DiagnosticsLogger.record("MEDIA_OPEN", "kind=${if (isVob) "MPEG_PS" else "AUTO"}; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${videoMimeType ?: "auto"}")
