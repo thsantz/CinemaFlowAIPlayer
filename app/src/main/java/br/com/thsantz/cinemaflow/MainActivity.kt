@@ -285,7 +285,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, onCopyDiagnost
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("Audio Engine", "MediaCodec + FFmpeg • fallback LibVLC", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
-                    EngineRow("HDR Engine", "HDR10 • HDR10+ • HLG • Dolby Vision (conforme suporte do aparelho)", if (HdrDisplayCapabilities.read(context).hdr10Supported || HdrDisplayCapabilities.read(context).hlgSupported || HdrDisplayCapabilities.read(context).dolbyVisionSupported) "HDR DETECTADO" else "SEM HDR ANUNCIADO")
+                    EngineRow("HDR Engine", "HDR10 • HDR10+ • HLG • Dolby Vision (conforme suporte do aparelho)", if (HdrDisplayCapabilities.read(context).hdr10Supported || HdrDisplayCapabilities.read(context).hdr10PlusSupported || HdrDisplayCapabilities.read(context).hlgSupported || HdrDisplayCapabilities.read(context).dolbyVisionSupported) "HDR DETECTADO" else "SEM HDR ANUNCIADO")
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "EM EVOLUÇÃO")
                 }
