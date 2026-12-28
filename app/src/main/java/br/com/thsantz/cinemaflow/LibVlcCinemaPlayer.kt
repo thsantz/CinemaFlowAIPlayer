@@ -123,6 +123,9 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     LaunchedEffect(videoLayout, uri) {
         val layout = videoLayout ?: return@LaunchedEffect
         try {
+            // Compose may recreate AndroidView while the remembered LibVLC player survives.
+            // Always detach any previous VLCVideoLayout before binding the new surface.
+            runCatching { mediaPlayer.detachViews() }
             mediaPlayer.attachViews(layout, null, true, false)
             // Use LibVLC's native FileDescriptor input for SAF content:// URIs.
             // Passing content:// directly to nativeNewFromLocation is not supported by
@@ -184,7 +187,11 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         AndroidView(
             factory = { viewContext -> VLCVideoLayout(viewContext).also { videoLayout = it } },
             modifier = Modifier.fillMaxSize(),
-            onRelease = { view -> if (videoLayout === view) videoLayout = null }
+            onRelease = { view ->
+                // Release the native surface before Compose disposes/replaces its AndroidView.
+                runCatching { mediaPlayer.detachViews() }
+                if (videoLayout === view) videoLayout = null
+            }
         )
         if (buffering) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp),
