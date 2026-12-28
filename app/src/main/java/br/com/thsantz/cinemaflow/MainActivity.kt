@@ -915,12 +915,22 @@ private fun ImageAdjustmentSlider(
 
 
 private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?): String {
-    val video = player.videoFormat
-    val audio = player.audioFormat
-    val metadata = player.currentMediaItem?.mediaMetadata
     val tracks = player.currentTracks.groups
+    fun selectedFormat(type: Int): androidx.media3.common.Format? {
+        for (group in tracks) {
+            if (group.type != type) continue
+            for (index in 0 until group.length) {
+                if (group.isTrackSelected(index)) return group.getTrackFormat(index)
+            }
+        }
+        return null
+    }
+    val video = selectedFormat(C.TRACK_TYPE_VIDEO)
+    val audio = selectedFormat(C.TRACK_TYPE_AUDIO)
+    val metadata = player.currentMediaItem?.mediaMetadata
     val audioTracks = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
     val textTracks = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
+
     fun trackLines(groups: List<androidx.media3.common.Tracks.Group>): String =
         groups.flatMap { group ->
             (0 until group.length).map { index ->
@@ -935,7 +945,7 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
                     if (!f.codecs.isNullOrBlank()) append(" • ${f.codecs}")
                     if (f.channelCount > 0) append(" • ${f.channelCount} canais")
                     if (f.sampleRate > 0) append(" • ${f.sampleRate} Hz")
-                    if (f.bitrate > 0) append(" • ${f.bitrate / 1000} kb/s")
+                    if (f.averageBitrate > 0) append(" • ${f.averageBitrate / 1000} kb/s")
                     append(" • $supported$selected")
                 }
             }
@@ -956,9 +966,10 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
                 if (video.frameRate > 0f) append(" • ${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
                 appendLine()
                 append("Codec/MIME: ${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
-                if (video.bitrate > 0) append(" • ${video.bitrate / 1000} kb/s")
+                if (video.averageBitrate > 0) append(" • ${video.averageBitrate / 1000} kb/s")
                 appendLine()
-                append("Cor: ${video.colorInfo?.let { "espaço=${it.colorSpace}, faixa=${it.colorRange}, transferência=${it.colorTransfer}" } ?: "metadados não informados"}")
+                val color = video.colorInfo
+                append("Cor: ${if (color != null) "espaço=${color.colorSpace}, faixa=${color.colorRange}, transferência=${color.colorTransfer}" else "metadados não informados"}")
                 append(" • rotação=${video.rotationDegrees}°")
             }
         } else "Aguardando formato de vídeo")
@@ -968,7 +979,7 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
             buildString {
                 append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
                 append(" • ${audio.channelCount} canais • ${audio.sampleRate} Hz")
-                if (audio.bitrate > 0) append(" • ${audio.bitrate / 1000} kb/s")
+                if (audio.averageBitrate > 0) append(" • ${audio.averageBitrate / 1000} kb/s")
                 append(" • ${audio.language ?: "idioma não informado"}")
             }
         } else "Nenhuma faixa ativa")
