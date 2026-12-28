@@ -331,79 +331,56 @@ internal fun MpvDvdCinemaPlayer(
                 }
                 Text(if (isoMode) "DVD" else "VOB", color = Color(0xFF63E4F2), fontSize = 11.sp)
             }
-            if (isoMode && dvdNavigationVisible) {
-                Column(
-                    Modifier.align(Alignment.CenterEnd).padding(end = 18.dp)
-                        .background(Color(0xD908101C), RoundedCornerShape(20.dp))
-                        .padding(10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Color(0xF20A101C))
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("NAVEGAÇÃO DVD", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded) {
-                        Icon(Icons.Default.KeyboardArrowUp, "DVD para cima", tint = Color.White)
+                    IconButton(onClick = { engine?.command(arrayOf("seek", "-10", "relative")) }, enabled = loaded) {
+                        Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { engine?.setPropertyBoolean("pause", playing) },
+                        enabled = loaded,
+                        modifier = Modifier.size(46.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
+                    ) {
+                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            if (playing) "Pausar" else "Reproduzir", tint = Color(0xFF07121C))
+                    }
+                    IconButton(onClick = { engine?.command(arrayOf("seek", "10", "relative")) }, enabled = loaded) {
+                        Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
+                    }
+                    if (isoMode) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "menu")); dvdNavigationVisible = true }, enabled = loaded) {
+                            Icon(Icons.Default.Menu, "Menu do DVD", tint = Color(0xFF63E4F2))
+                        }
+                    }
+                    if (isoMode && dvdNavigationVisible) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowUp, "DVD para cima", tint = Color.White)
+                        }
                         IconButton(onClick = { engine?.command(arrayOf("discnav", "left")) }, enabled = loaded) {
                             Icon(Icons.Default.KeyboardArrowLeft, "DVD para esquerda", tint = Color.White)
                         }
-                        IconButton(
-                            onClick = { engine?.command(arrayOf("discnav", "select")) },
-                            enabled = loaded,
-                            modifier = Modifier.size(48.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
-                        ) {
-                            Icon(Icons.Default.Check, "Confirmar opção do DVD", tint = Color(0xFF07121C))
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "select")) }, enabled = loaded) {
+                            Icon(Icons.Default.Check, "Confirmar opção do DVD", tint = Color(0xFF63E4F2))
                         }
                         IconButton(onClick = { engine?.command(arrayOf("discnav", "right")) }, enabled = loaded) {
                             Icon(Icons.Default.KeyboardArrowRight, "DVD para direita", tint = Color.White)
                         }
-                    }
-                    IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded) {
-                        Icon(Icons.Default.KeyboardArrowDown, "DVD para baixo", tint = Color.White)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowDown, "DVD para baixo", tint = Color.White)
+                        }
                         TextButton(onClick = { engine?.command(arrayOf("discnav", "prev")) }, enabled = loaded) {
                             Text("VOLTAR", color = Color.White, fontSize = 9.sp)
                         }
-                        TextButton(onClick = { engine?.command(arrayOf("discnav", "menu")) }, enabled = loaded) {
-                            Text("MENU", color = Color(0xFF63E4F2), fontSize = 9.sp)
-                        }
                     }
                 }
-            }
-            Row(
-                Modifier.align(Alignment.Center).background(Color(0x99070B14), RoundedCornerShape(50))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(26.dp)
-            ) {
-                IconButton(
-                    onClick = { engine?.command(arrayOf("seek", "-10", "relative")) },
-                    enabled = loaded
-                ) {
-                    Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
-                }
-                IconButton(
-                    onClick = { engine?.setPropertyBoolean("pause", playing) },
-                    enabled = loaded,
-                    modifier = Modifier.size(58.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
-                ) {
-                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        if (playing) "Pausar" else "Reproduzir", tint = Color(0xFF07121C),
-                        modifier = Modifier.size(34.dp))
-                }
-                IconButton(
-                    onClick = { engine?.command(arrayOf("seek", "10", "relative")) },
-                    enabled = loaded
-                ) {
-                    Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White, modifier = Modifier.size(34.dp))
-                }
-            }
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Color(0xF20A101C))
-                    .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 12.dp)
-            ) {
                 Slider(
                     value = if (scrubbing) position.coerceAtLeast(0f) else position.coerceAtLeast(0f),
                     onValueChange = { value ->
