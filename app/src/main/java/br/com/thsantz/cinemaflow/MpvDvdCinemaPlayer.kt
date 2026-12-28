@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Pause
@@ -26,7 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -62,6 +67,7 @@ internal fun MpvDvdCinemaPlayer(
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
+    var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
 
     LaunchedEffect(uri, isoMode) {
         var opened: ParcelFileDescriptor? = null
@@ -254,10 +260,7 @@ internal fun MpvDvdCinemaPlayer(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(factory = { surface }, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().pointerInput(controls) {
-            detectTapGestures { controls = !controls }
-        })
+        AndroidView(factory = { view -> view.isClickable = true; view.setOnClickListener { controls = !controls }; surface }, modifier = Modifier.fillMaxSize())
         if (!loaded) CircularProgressIndicator(
             Modifier.align(Alignment.Center).size(42.dp),
             color = Color(0xFF63E4F2), strokeWidth = 3.dp
@@ -280,6 +283,7 @@ internal fun MpvDvdCinemaPlayer(
                         onClick = {
                             runCatching {
                                 engine?.command(arrayOf("discnav", "menu"))
+                                dvdNavigationVisible = true
                                 DiagnosticsLogger.record("MPV_DVD_MENU_REQUEST", "action=discnav menu; iso=true")
                             }.onFailure {
                                 DiagnosticsLogger.record("MPV_DVD_MENU_ERROR", it.stackTraceToString())
@@ -294,6 +298,46 @@ internal fun MpvDvdCinemaPlayer(
                     }
                 }
                 Text(if (isoMode) "DVD" else "VOB", color = Color(0xFF63E4F2), fontSize = 11.sp)
+            }
+            if (isoMode && dvdNavigationVisible) {
+                Column(
+                    Modifier.align(Alignment.CenterEnd).padding(end = 18.dp)
+                        .background(Color(0xD908101C), RoundedCornerShape(20.dp))
+                        .padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("NAVEGAÇÃO DVD", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded) {
+                        Icon(Icons.Default.KeyboardArrowUp, "DVD para cima", tint = Color.White)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "left")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowLeft, "DVD para esquerda", tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = { engine?.command(arrayOf("discnav", "activate")) },
+                            enabled = loaded,
+                            modifier = Modifier.size(48.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
+                        ) {
+                            Icon(Icons.Default.Check, "Confirmar opção do DVD", tint = Color(0xFF07121C))
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "right")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowRight, "DVD para direita", tint = Color.White)
+                        }
+                    }
+                    IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded) {
+                        Icon(Icons.Default.KeyboardArrowDown, "DVD para baixo", tint = Color.White)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { engine?.command(arrayOf("discnav", "prev")) }, enabled = loaded) {
+                            Text("VOLTAR", color = Color.White, fontSize = 9.sp)
+                        }
+                        TextButton(onClick = { engine?.command(arrayOf("discnav", "menu")) }, enabled = loaded) {
+                            Text("MENU", color = Color(0xFF63E4F2), fontSize = 9.sp)
+                        }
+                    }
+                }
             }
             Row(
                 Modifier.align(Alignment.Center).background(Color(0x99070B14), RoundedCornerShape(50))
