@@ -59,6 +59,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.effect.Presentation
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -107,7 +108,7 @@ private fun CinemaFlowApp() {
     val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var motionEnabled by remember { mutableStateOf(true) }
-    var motionTargetFps by remember { mutableIntStateOf(60) }
+    var motionTargetFps by remember { mutableIntStateOf(48) }
     val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -420,7 +421,18 @@ private fun CinemaPlayer(
     }
 
     val playback = remember(uri, trackSelector, dvdUpscaleHeight) {
+        // Disable the Dolby Vision decoder path. Media3 can fall back to the compatible
+        // HEVC base layer for backward-compatible DV profiles (notably Profile 8).
+        // Profiles without an HDR10-compatible base layer cannot be converted by this.
+        val dvDisabledCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
+            if (mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+                emptyList()
+            } else {
+                MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+            }
+        }
         val renderersFactory = DefaultRenderersFactory(context)
+            .setMediaCodecSelector(dvDisabledCodecSelector)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
         val builtPlayer = ExoPlayer.Builder(context)
@@ -430,7 +442,7 @@ private fun CinemaPlayer(
         builtPlayer.setHandleAudioBecomingNoisy(true)
         builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
         builtPlayer.volume = 1f
-        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; extensionRenderers=prefer; audioFocus=managed")
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=DISABLED; compatible DV uses HEVC base layer; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
@@ -838,7 +850,7 @@ private fun CinemaPlayer(
                                 Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
                             }
                             DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                                listOf(60, 90, 120).forEach { fps ->
+                                listOf(48, 60, 90, 120).forEach { fps ->
                                     DropdownMenuItem(
                                         text = { Text("${fps} FPS") },
                                         onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
