@@ -523,8 +523,8 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(controlsVisible, settingsVisible, isPlaying, playbackState) {
-        if (controlsVisible && isPlaying) {
+    LaunchedEffect(controlsVisible, settingsVisible, playbackState) {
+        if (controlsVisible) {
             delay(10_000)
             controlsVisible = false
             settingsVisible = false
