@@ -64,6 +64,16 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var aspectMenu by remember { mutableStateOf(false) }
     var selectedAspect by remember(uri) { mutableStateOf("Original") }
 
+    LaunchedEffect(controlsVisible, playing) {
+        if (controlsVisible && playing) {
+            delay(10_000)
+            controlsVisible = false
+            audioMenu = false
+            subtitleMenu = false
+            aspectMenu = false
+        }
+    }
+
     val libVlcLogFile = remember(context) { File(context.cacheDir, "cinemaflow-libvlc.log").also { it.delete() } }
     val libVlc = remember(context, uri) {
         // Keep native VLC diagnostics in the app-private cache so DVD navigator,
@@ -334,7 +344,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        detectTapGestures { controlsVisible = !controlsVisible }
+        detectTapGestures { controlsVisible = true }
     }) {
         AndroidView(
             factory = { viewContext -> VLCVideoLayout(viewContext).also { videoLayout = it } },
