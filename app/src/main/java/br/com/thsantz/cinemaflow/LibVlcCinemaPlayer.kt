@@ -46,6 +46,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
+    val subtitleStyle = rememberSubtitleStyle()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var videoLayout by remember { mutableStateOf<VLCVideoLayout?>(null) }
     var controlsVisible by remember { mutableStateOf(false) }
@@ -310,6 +311,16 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     addOption(":file-caching=500")
                 }
             }
+            val style = subtitleStyle.value
+            media.addOption(":freetype-rel-fontsize=${(style.fontSize / 1.6f).toInt().coerceIn(10, 26)}")
+            media.addOption(":freetype-color=${style.vlcColor()}")
+            media.addOption(":freetype-font=${style.fontFamily}")
+            media.addOption(":freetype-outline-color=0")
+            media.addOption(":freetype-outline-thickness=4")
+            media.addOption(":freetype-outline-opacity=255")
+            media.addOption(":freetype-background-opacity=0")
+            if (style.bold) media.addOption(":freetype-bold")
+            DiagnosticsLogger.record("LIBVLC_SUBTITLE_STYLE", "font=${style.fontFamily}; size=${style.fontSize}; color=${style.hexColor()}; bold=${style.bold}; appliesAtMediaOpen=true")
             try {
                 mediaPlayer.setMedia(media)
             } finally {
@@ -383,6 +394,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                         }
                     }
                 }
+                SubtitleStyleButton(subtitleStyle)
                 Box {
                     TextButton(onClick = { subtitleMenu = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
                         Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
