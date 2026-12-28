@@ -157,6 +157,15 @@ internal fun MpvDvdCinemaPlayer(
                 }
             }
             surface.holder.addCallback(callback)
+            // AndroidView can create the Surface before this DisposableEffect is installed
+            // (the SAF descriptor is opened asynchronously). A late callback may not receive
+            // surfaceCreated(), so start mpv explicitly when the Surface is already valid.
+            if (surface.holder.surface.isValid) {
+                DiagnosticsLogger.record("MPV_DVD_SURFACE_READY", "surface already valid; starting engine; iso=" + isoMode)
+                callback.surfaceCreated(surface.holder)
+            } else {
+                DiagnosticsLogger.record("MPV_DVD_SURFACE_WAIT", "waiting for surfaceCreated; iso=" + isoMode)
+            }
             onDispose {
                 surface.holder.removeCallback(callback)
                 engine?.let { mpv ->
