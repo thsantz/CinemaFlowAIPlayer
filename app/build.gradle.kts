@@ -1,3 +1,37 @@
+
+import java.net.URL
+import java.security.MessageDigest
+
+// DVD-enabled libmpv (mpv + libdvdnav + libdvdread), pinned to PEK-TV's
+// published AAR. Verify the Git blob SHA-1 before allowing it into the build.
+val dvdMpvAar = layout.buildDirectory.file("third-party/libmpv-release.aar")
+val downloadDvdMpvAar by tasks.registering {
+    outputs.file(dvdMpvAar)
+    doLast {
+        val target = dvdMpvAar.get().asFile
+        if (!target.exists()) {
+            target.parentFile.mkdirs()
+            val source = URL("https://raw.githubusercontent.com/Pek-Industries/PEK-TV/0e668c18cd4f52910aa232086e7c075a30fb5b4f/android/app/libs/libmpv-release.aar")
+            val connection = source.openConnection().apply {
+                connectTimeout = 30_000
+                readTimeout = 180_000
+            }
+            connection.getInputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        val bytes = target.readBytes()
+        val header = "blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-1")
+        digest.update(header)
+        val actual = digest.digest(bytes).joinToString("") { "%02x".format(it) }
+        check(actual == "5f7188cbbe87f0819e5087c8c935315734f8134c") {
+            "DVD libmpv AAR checksum mismatch: $actual"
+        }
+    }
+}
+
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -29,6 +63,7 @@ kotlin {
     }
 }
 dependencies {
+    implementation(files(dvdMpvAar))
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
@@ -48,3 +83,6 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
+
+// Download and verify the native DVD player before Android resolves the local AAR.
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(downloadDvdMpvAar) }
