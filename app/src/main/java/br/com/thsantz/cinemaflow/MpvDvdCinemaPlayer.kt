@@ -324,7 +324,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; deinterlace=auto(bwdif)")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
@@ -384,13 +384,14 @@ internal fun MpvDvdCinemaPlayer(
                 isClickable = true
                 setOnTouchListener { view, event ->
                     if (controls && isoMode && loaded && dvdNavigationVisible) {
-                        val nx = (event.x / view.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val ny = (event.y / view.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        // mpv discnav mouse coordinates are video/surface pixels, not 0..1 fractions.
+                        val px = event.x.coerceIn(0f, view.width.toFloat().coerceAtLeast(1f))
+                        val py = event.y.coerceIn(0f, view.height.toFloat().coerceAtLeast(1f))
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                                engine?.command(arrayOf("discnav", "mouse-move", nx.toString(), ny.toString()))
+                                engine?.command(arrayOf("discnav", "mouse-move", px.toInt().toString(), py.toInt().toString()))
                             MotionEvent.ACTION_UP ->
-                                engine?.command(arrayOf("discnav", "mouse-click", nx.toString(), ny.toString()))
+                                engine?.command(arrayOf("discnav", "mouse-click", px.toInt().toString(), py.toInt().toString()))
                         }
                         true
                     } else {
@@ -426,12 +427,17 @@ internal fun MpvDvdCinemaPlayer(
                     // disappear between transport controls on narrower displays.
                     Button(
                         onClick = {
-                            // VMGM title menu is the disc's main menu (Play / Chapters / Extras).
-                            // "menu" alone only jumps to the current title-set VTSM menu.
-                            runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
-                                .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "command failed") }
+                            // Re-open the mounted ISO in DVD menu mode. This uses the
+                            // dvd://menu entry point instead of relying only on live discnav
+                            // commands, and asks libdvdnav to start at the authored VMGM menu.
+                            runCatching {
+                                engine?.command(arrayOf("loadfile", "dvd://menu", "replace"))
+                            }.onFailure {
+                                DiagnosticsLogger.record("DVD_MENU_ERROR", "dvd://menu: " + (it.message ?: it.javaClass.simpleName))
+                            }
                             dvdNavigationVisible = true
-                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=title-menu; loaded=$loaded")
+                            status = "Abrindo menu principal do disco…"
+                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=loadfile-dvd-menu; loaded=$loaded; dvdDevice=" + (stagedIsoPath ?: "unknown)")
                         },
                         enabled = loaded,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
