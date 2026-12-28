@@ -22,13 +22,19 @@ internal fun capturePlayerViewFrame(
     context: Context,
     playerView: PlayerView?,
     onComplete: (Boolean) -> Unit
+) = captureVideoViewFrame(context, playerView, onComplete)
+
+internal fun captureVideoViewFrame(
+    context: Context,
+    videoContainer: View?,
+    onComplete: (Boolean) -> Unit
 ) {
-    if (playerView == null) {
+    if (videoContainer == null) {
         onComplete(false)
         return
     }
-    val surfaceView = findVideoSurface(playerView)
-    val textureView = findTextureView(playerView)
+    val surfaceView = findVideoSurface(videoContainer)
+    val textureView = findTextureView(videoContainer)
     if (surfaceView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
         surfaceView.holder.surface?.isValid == true
     ) {
