@@ -3,7 +3,6 @@ package br.com.thsantz.cinemaflow
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -11,7 +10,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.view.PixelCopy
-import android.view.Surface
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
@@ -80,6 +78,11 @@ private fun findTextureView(view: View): TextureView? {
 internal fun saveFrameFileAsync(context: Context, file: File, onComplete: (Boolean) -> Unit) {
     Thread {
         val success = runCatching {
+            var attempts = 0
+            while ((!file.exists() || file.length() <= 0L) && attempts < 20) {
+                Thread.sleep(100)
+                attempts++
+            }
             if (!file.exists() || file.length() <= 0L) return@runCatching false
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "CinemaFlow_${System.currentTimeMillis()}.png")
