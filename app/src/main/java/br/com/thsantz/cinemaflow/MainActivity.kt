@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import android.view.View
 import android.view.WindowManager
 import android.view.MotionEvent
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -424,6 +426,7 @@ private fun CinemaPlayer(
     var isPlaying by remember(uri) { mutableStateOf(true) }
     var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
     var resumeWhenReady by remember(uri) { mutableStateOf(true) }
+    var playerViewRef by remember(uri) { mutableStateOf<PlayerView?>(null) }
 
     // Keep the decoder alive across rotation: the Activity declares orientation config changes.
     DisposableEffect(activity) {
@@ -683,6 +686,7 @@ private fun CinemaPlayer(
         AndroidView(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
+                    playerViewRef = this
                     this.player = player
                     useController = false
                     resizeMode = aspectMode
@@ -714,6 +718,7 @@ private fun CinemaPlayer(
             },
             onRelease = { view ->
                 view.player = null
+                if (playerViewRef === view) playerViewRef = null
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -848,6 +853,22 @@ private fun CinemaPlayer(
                         Text(if (showMediaInfo) "INFO: LIGADA" else "INFO DO VÍDEO",
                             color = if (showMediaInfo) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(
+                        onClick = {
+                            capturePlayerViewFrame(context, playerViewRef) { saved ->
+                                Toast.makeText(
+                                    context,
+                                    if (saved) "Frame salvo em Imagens/CinemaFlow" else "Não foi possível capturar este frame",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                DiagnosticsLogger.record("FRAME_CAPTURE", "backend=Media3; saved=$saved")
+                            }
+                        },
+                        enabled = playerViewRef != null,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
                     }
                 }
             }
