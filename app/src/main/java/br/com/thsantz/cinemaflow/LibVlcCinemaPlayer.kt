@@ -82,6 +82,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
     var openStarted by remember(mediaPlayer, uri) { mutableStateOf(false) }
     val isoDescriptor = remember(uri) { AtomicReference<ParcelFileDescriptor?>(null) }
+    val stagedIsoFile = remember(uri) { AtomicReference<File?>(null) }
 
     DisposableEffect(uri) {
         onDispose { runCatching { isoDescriptor.getAndSet(null)?.close() } }
@@ -189,6 +190,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             runCatching { mediaPlayer.detachViews() }
             runCatching { mediaPlayer.release() }
             runCatching { libVlc.release() }
+            stagedIsoFile.getAndSet(null)?.let { staged -> runCatching { staged.delete() } }
         }
     }
 
@@ -210,26 +212,82 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
             isoDescriptor.set(descriptor)
             val fdPath = "/proc/self/fd/${descriptor.fd}"
-            val fdAccess = if (isoMode) runCatching {
+            val fdProbe = if (isoMode) runCatching {
                 val original = Os.fstat(descriptor.fileDescriptor)
                 val target = Os.readlink(fdPath)
                 val checkFd = Os.open(fdPath, OsConstants.O_RDONLY, 0)
                 val reopened = try { Os.fstat(checkFd) } finally { Os.close(checkFd) }
                 "procFdReadable=true; target=$target; sameDevice=${original.st_dev == reopened.st_dev}; sameInode=${original.st_ino == reopened.st_ino}; size=${original.st_size}"
-            }.getOrElse { "procFdReadable=false; error=${it.javaClass.simpleName}:${it.message}" } else "not-applicable"
+            } else null
+            val fdAccess = fdProbe?.fold(
+                onSuccess = { it },
+                onFailure = { "procFdReadable=false; error=${it.javaClass.simpleName}:${it.message}" }
+            ) ?: "not-applicable"
             DiagnosticsLogger.record(
                 if (isoMode) "DVD_ISO_DIRECT" else "LIBVLC_FD_INPUT",
                 "seekable=true; extraction=false; fd=${descriptor.fd}; isoMode=$isoMode; $fdAccess"
             )
 
+            // Android's SAF/FUSE descriptors can be readable while reopening
+            // /proc/self/fd/N is denied (EACCES). libdvdread requires a pathname,
+            // so stage the *unchanged ISO image* in app cache only in that case.
+            // This is not ISO extraction: the DVD image remains byte-for-byte intact.
+            var dvdDevicePath = fdPath
+            if (isoMode && fdProbe?.isFailure == true) {
+                val sourceSize = Os.fstat(descriptor.fileDescriptor).st_size
+                val requiredSpace = sourceSize + 128L * 1024L * 1024L
+                check(context.cacheDir.usableSpace >= requiredSpace) {
+                    "O Android bloqueou o acesso direto ao ISO e não há espaço livre suficiente para criar uma cópia temporária de ${sourceSize / (1024L * 1024L)} MB."
+                }
+                status = "Preparando imagem ISO para o leitor de DVD…"
+                buffering = true
+                val imageDir = File(context.cacheDir, "dvd-iso").apply { mkdirs() }
+                val imageName = "dvd-image-${Integer.toHexString(uri.toString().hashCode())}.iso"
+                val staged = File(imageDir, imageName)
+                if (!staged.isFile || staged.length() != sourceSize) {
+                    staged.delete()
+                    val partial = File(imageDir, "$imageName.part")
+                    partial.delete()
+                    val duplicate = ParcelFileDescriptor.dup(descriptor.fileDescriptor)
+                    Os.lseek(duplicate.fileDescriptor, 0L, OsConstants.SEEK_SET)
+                    try {
+                        ParcelFileDescriptor.AutoCloseInputStream(duplicate).use { input ->
+                            partial.outputStream().buffered(1024 * 1024).use { output ->
+                                val buffer = ByteArray(1024 * 1024)
+                                var copied = 0L
+                                var lastReported = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                    copied += count
+                                    if (copied - lastReported >= 256L * 1024L * 1024L) {
+                                        lastReported = copied
+                                        DiagnosticsLogger.record("DVD_ISO_STAGE_PROGRESS",
+                                            "copiedBytes=$copied; totalBytes=$sourceSize; percent=${(copied * 100L / sourceSize.coerceAtLeast(1L))}")
+                                    }
+                                }
+                                output.flush()
+                                check(copied == sourceSize) { "Cópia temporária incompleta: $copied/$sourceSize bytes." }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        partial.delete()
+                        throw t
+                    }
+                    check(partial.renameTo(staged)) { "Não foi possível finalizar a imagem ISO temporária." }
+                }
+                stagedIsoFile.set(staged)
+                dvdDevicePath = staged.absolutePath
+                DiagnosticsLogger.record("DVD_ISO_STAGED_COPY",
+                    "reason=SAF_PROC_FD_EACCES; sourceBytes=$sourceSize; stagedBytes=${staged.length()}; extraction=false; path=app-cache")
+            }
+
             val media = if (isoMode) {
-                // Use VLC's DVD MRL and the documented dvd-device option.
-                // /proc/self/fd keeps the SAF descriptor seekable without extraction.
-                // VLC expects the DVD MRL itself to be dvd://; the image path is
-                // supplied only through dvd-device. Appending the path to the MRL
-                // creates an ambiguous dvd:///proc/... URL on Android.
+                // dvdnav needs a filesystem path. Prefer the SAF FD path; when
+                // Android denies reopening it, use the byte-identical cached ISO.
                 Media(libVlc, "dvd://").apply {
-                    addOption(":dvd-device=$fdPath")
+                    addOption(":dvd-device=$dvdDevicePath")
                     addOption(":dvdnav-caching=1500")
                     addOption(":file-caching=1500")
                     addOption(":no-dvdnav-menu")
