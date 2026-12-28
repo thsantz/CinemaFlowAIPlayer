@@ -12,6 +12,8 @@ import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Forward10
@@ -70,6 +72,71 @@ internal fun MpvDvdCinemaPlayer(
     var aspectMenu by remember { mutableStateOf(false) }
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
+    var showVideoInfo by remember(uri) { mutableStateOf(false) }
+    var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
+    var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
+    var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
+
+    fun refreshTrackLists(mpv: MPVLib) {
+        val audio = mutableListOf<MpvTrackInfo>()
+        val subtitles = mutableListOf<MpvTrackInfo>()
+        val count = (mpv.getPropertyInt("track-list/count") ?: 0).coerceIn(0, 128)
+        for (index in 0 until count) {
+            val type = mpv.getPropertyString("track-list/$index/type") ?: continue
+            if (type != "audio" && type != "sub") continue
+            val id = mpv.getPropertyInt("track-list/$index/id") ?: continue
+            val language = mpv.getPropertyString("track-list/$index/lang")
+            val title = mpv.getPropertyString("track-list/$index/title")
+            val codec = mpv.getPropertyString("track-list/$index/codec")
+            val channels = mpv.getPropertyString("track-list/$index/audio-channels")
+                ?: mpv.getPropertyString("track-list/$index/demux-channel-count")
+            val selected = mpv.getPropertyBoolean("track-list/$index/selected") == true
+            val label = buildString {
+                append("Faixa $id")
+                if (!language.isNullOrBlank()) append(" • ${language.uppercase(Locale.ROOT)}")
+                if (!title.isNullOrBlank()) append(" • $title")
+                if (!codec.isNullOrBlank()) append(" • ${codec.uppercase(Locale.ROOT)}")
+                if (!channels.isNullOrBlank()) append(" • $channels")
+            }
+            val item = MpvTrackInfo(id, label, selected)
+            if (type == "audio") audio += item else subtitles += item
+        }
+        audioTracks = audio
+        subtitleTracks = subtitles
+        DiagnosticsLogger.record("MPV_DVD_TRACKS", "audio=${audio.size}; subtitles=${subtitles.size}")
+    }
+
+    fun refreshVideoInfo(mpv: MPVLib) {
+        fun prop(name: String) = mpv.getPropertyString(name)?.takeIf { it.isNotBlank() }
+        val width = mpv.getPropertyInt("video-params/w") ?: 0
+        val height = mpv.getPropertyInt("video-params/h") ?: 0
+        val fps = prop("container-fps") ?: prop("estimated-vf-fps") ?: "não identificado"
+        val codec = prop("video-codec") ?: "não identificado"
+        val transfer = prop("video-params/transfer") ?: "não identificada"
+        val primaries = prop("video-params/primaries") ?: "não identificado"
+        val audioCodec = prop("audio-codec") ?: "não identificado"
+        val channels = mpv.getPropertyInt("audio-params/channel-count")?.toString() ?: "?"
+        val sampleRate = mpv.getPropertyInt("audio-params/samplerate")?.toString() ?: "?"
+        val hdr = when {
+            transfer.contains("pq", true) || transfer.contains("2084", true) -> "HDR10/PQ"
+            transfer.contains("hlg", true) -> "HLG"
+            else -> "SDR ou HDR não sinalizado"
+        }
+        videoInfoText = buildString {
+            appendLine("VÍDEO")
+            appendLine("Resolução: ${if (width > 0 && height > 0) "$width × $height" else "não identificada"}")
+            appendLine("Codec: $codec • FPS: $fps")
+            appendLine("HDR: $hdr • Transferência: $transfer")
+            appendLine("Primárias: $primaries")
+            appendLine()
+            appendLine("ÁUDIO ATIVO")
+            appendLine("Codec: $audioCodec")
+            appendLine("Canais: $channels • Amostragem: $sampleRate Hz")
+            appendLine()
+            appendLine("FAIXAS")
+            appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
+        }
+    }
 
     LaunchedEffect(controls, loaded) {
         if (controls && loaded) {
@@ -171,6 +238,10 @@ internal fun MpvDvdCinemaPlayer(
                                 loaded = true
                                 playing = true
                                 status = if (isoMode) "mpv • DVD ISO ativo" else "mpv • VOB ativo"
+                                engine?.let { mpv ->
+                                    refreshTrackLists(mpv)
+                                    refreshVideoInfo(mpv)
+                                }
                                 DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
                             }
                             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
@@ -337,29 +408,23 @@ internal fun MpvDvdCinemaPlayer(
                         Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
                     }
                     if (isoMode) {
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "menu")); dvdNavigationVisible = true }, enabled = loaded) {
-                            Icon(Icons.Default.Menu, "Menu do DVD", tint = Color(0xFF63E4F2))
+                        TextButton(
+                            onClick = {
+                                engine?.command(arrayOf("discnav", "menu"))
+                                dvdNavigationVisible = true
+                            },
+                            enabled = loaded,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Default.Menu, null, tint = Color(0xFF63E4F2), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("MENU DVD", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    if (isoMode && dvdNavigationVisible) {
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowUp, "DVD para cima", tint = Color.White)
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "left")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowLeft, "DVD para esquerda", tint = Color.White)
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "select")) }, enabled = loaded) {
-                            Icon(Icons.Default.Check, "Confirmar opção do DVD", tint = Color(0xFF63E4F2))
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "right")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowRight, "DVD para direita", tint = Color.White)
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowDown, "DVD para baixo", tint = Color.White)
-                        }
-                        TextButton(onClick = { engine?.command(arrayOf("discnav", "prev")) }, enabled = loaded) {
-                            Text("VOLTAR", color = Color.White, fontSize = 9.sp)
-                        }
+                    TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
+                        enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Slider(
@@ -402,29 +467,59 @@ internal fun MpvDvdCinemaPlayer(
                         Text("TESTAR LIBVLC", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                     Box {
-                        TextButton(onClick = { audioMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                            Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = {
+                            engine?.let { refreshTrackLists(it); audioMenu = true }
+                        }, enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("ÁUDIO (${audioTracks.size})", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                         DropdownMenu(expanded = audioMenu, onDismissRequest = { audioMenu = false }) {
-                            DropdownMenuItem(text = { Text("Próxima faixa") }, onClick = {
-                                engine?.command(arrayOf("cycle", "audio")); audioMenu = false
+                            DropdownMenuItem(text = { Text("Sem áudio", color = Color.White) }, onClick = {
+                                engine?.setPropertyString("aid", "no")
+                                audioMenu = false
+                                engine?.let { refreshTrackLists(it); refreshVideoInfo(it) }
                             })
-                            DropdownMenuItem(text = { Text("Faixa anterior") }, onClick = {
-                                engine?.command(arrayOf("cycle", "audio", "down")); audioMenu = false
-                            })
+                            audioTracks.forEach { track ->
+                                DropdownMenuItem(
+                                    text = { Text((if (track.selected) "✓ " else "") + track.label, color = Color.White) },
+                                    onClick = {
+                                        engine?.setPropertyInt("aid", track.id)
+                                        audioMenu = false
+                                        engine?.let { refreshTrackLists(it); refreshVideoInfo(it) }
+                                    }
+                                )
+                            }
+                            if (audioTracks.isEmpty()) DropdownMenuItem(
+                                text = { Text("Nenhuma faixa de áudio identificada", color = Color.LightGray) },
+                                onClick = { audioMenu = false }
+                            )
                         }
                     }
                     Box {
-                        TextButton(onClick = { subtitleMenu = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                            Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = {
+                            engine?.let { refreshTrackLists(it); subtitleMenu = true }
+                        }, enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("LEGENDAS (${subtitleTracks.size})", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                         DropdownMenu(expanded = subtitleMenu, onDismissRequest = { subtitleMenu = false }) {
-                            DropdownMenuItem(text = { Text("Desativar legendas") }, onClick = {
-                                engine?.command(arrayOf("set", "sid", "no")); subtitleMenu = false
+                            DropdownMenuItem(text = { Text("Desativar legendas", color = Color.White) }, onClick = {
+                                engine?.setPropertyString("sid", "no")
+                                subtitleMenu = false
+                                engine?.let { refreshTrackLists(it) }
                             })
-                            DropdownMenuItem(text = { Text("Próxima faixa") }, onClick = {
-                                engine?.command(arrayOf("cycle", "sid")); subtitleMenu = false
-                            })
+                            subtitleTracks.forEach { track ->
+                                DropdownMenuItem(
+                                    text = { Text((if (track.selected) "✓ " else "") + track.label, color = Color.White) },
+                                    onClick = {
+                                        engine?.setPropertyInt("sid", track.id)
+                                        subtitleMenu = false
+                                        engine?.let { refreshTrackLists(it) }
+                                    }
+                                )
+                            }
+                            if (subtitleTracks.isEmpty()) DropdownMenuItem(
+                                text = { Text("Nenhuma legenda encontrada", color = Color.LightGray) },
+                                onClick = { subtitleMenu = false }
+                            )
                         }
                     }
                     Box {
@@ -445,8 +540,31 @@ internal fun MpvDvdCinemaPlayer(
                 }
             }
         }
+        if (showVideoInfo) {
+            Column(
+                Modifier.align(Alignment.TopEnd).padding(top = 58.dp, end = 14.dp)
+                    .widthIn(max = 420.dp).fillMaxWidth(0.62f)
+                    .heightIn(max = 420.dp)
+                    .background(Color(0xE6101722), RoundedCornerShape(14.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("INFORMAÇÕES DO VÍDEO", color = Color(0xFF63E4F2),
+                        fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showVideoInfo = false }) {
+                        Text("FECHAR", color = Color.White, fontSize = 9.sp)
+                    }
+                }
+                Text(videoInfoText, color = Color(0xFFE0E8F5), fontSize = 11.sp, lineHeight = 16.sp)
+            }
+        }
     }
 }
+
+private data class MpvTrackInfo(val id: Int, val label: String, val selected: Boolean)
 
 private fun formatDvdTime(seconds: Float): String {
     val total = seconds.toInt().coerceAtLeast(0)
