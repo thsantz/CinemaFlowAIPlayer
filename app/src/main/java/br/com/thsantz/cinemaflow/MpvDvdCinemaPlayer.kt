@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.view.SurfaceHolder
 import android.view.MotionEvent
 import android.view.SurfaceView
+import android.widget.Toast
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -455,6 +457,34 @@ internal fun MpvDvdCinemaPlayer(
                         enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(
+                        onClick = {
+                            val frameFile = File(context.cacheDir, "cinemaflow-frame-${System.currentTimeMillis()}.png")
+                            val requested = runCatching {
+                                engine?.command(arrayOf("screenshot-to-file", frameFile.absolutePath, "video"))
+                                true
+                            }.getOrDefault(false)
+                            if (requested) {
+                                main.postDelayed({
+                                    saveFrameFileAsync(context, frameFile) { saved ->
+                                        Toast.makeText(
+                                            context,
+                                            if (saved) "Frame salvo em Imagens/CinemaFlow" else "Falha ao salvar o frame",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        DiagnosticsLogger.record("FRAME_CAPTURE", "backend=MPV; saved=$saved; iso=$isoMode")
+                                        frameFile.delete()
+                                    }
+                                }, 700L)
+                            } else {
+                                Toast.makeText(context, "Não foi possível capturar este frame", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = loaded,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
                     }
                 }
                 if (isoMode && dvdNavigationVisible) {
