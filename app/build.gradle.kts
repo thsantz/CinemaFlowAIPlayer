@@ -2,6 +2,12 @@
 import java.net.URL
 import java.security.MessageDigest
 
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
 // DVD-enabled libmpv (mpv + libdvdnav + libdvdread), pinned to PEK-TV's
 // published AAR. Verify the Git blob SHA-1 before allowing it into the build.
 val dvdMpvAar = layout.buildDirectory.file("third-party/libmpv-release.aar")
@@ -31,12 +37,6 @@ val downloadDvdMpvAar by tasks.registering {
     }
 }
 
-
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
-}
 android {
     namespace = "br.com.thsantz.cinemaflow"
     compileSdk = 36
