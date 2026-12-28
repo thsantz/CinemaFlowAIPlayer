@@ -40,6 +40,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("io.put:media3-ffmpeg-decoder:1.11.1+2")
+    // LibVLC software-decoding fallback for MPEG-2 Program Stream, VOB and DVD ISO.
+    implementation("org.videolan.android:libvlc-all:3.7.8")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
