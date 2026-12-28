@@ -53,3 +53,10 @@ The GitHub Actions workflow builds a debug APK and publishes it as the `CinemaFl
 ## Package
 
 `br.com.thsantz.cinemaflow`
+
+
+### Playback engines (0.10.1)
+
+- Media3/ExoPlayer remains the primary playback engine for modern media and the HDR/interpolation pipeline.
+- LibVLC 3.7.8 is used for MPEG Program Stream (VOB/DVD title streams) compatibility, including software decoding fallback.
+- DVD ISO import currently extracts the largest contiguous VTS title set; interactive DVD menus, chapters and angles are not yet implemented.
