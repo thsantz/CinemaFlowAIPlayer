@@ -303,13 +303,18 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     addOption(":dvd-device=$dvdDevicePath")
                     addOption(":dvdnav-caching=1500")
                     addOption(":file-caching=1500")
-                    addOption(":no-dvdnav-menu")
+                    // Do not pass :no-dvdnav-menu: it explicitly suppresses
+                    // the DVD navigation menus (chapters/extras/root menu).
+                    addOption(":deinterlace=1")
+                    addOption(":deinterlace-mode=yadif")
                 }
             } else {
                 Media(libVlc, fdPath).apply {
                     // SAF descriptors have no .VOB filename for automatic demux detection.
                     addOption(":demux=ps")
                     addOption(":avcodec-hw=any")
+                    addOption(":deinterlace=1")
+                    addOption(":deinterlace-mode=yadif")
                     addOption(":file-caching=500")
                 }
             }
