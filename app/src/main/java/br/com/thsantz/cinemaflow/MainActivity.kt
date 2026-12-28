@@ -753,8 +753,8 @@ private fun CinemaPlayer(
 
         if (showMediaInfo) {
             Column(
-                Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 18.dp, end = 390.dp)
-                    .widthIn(max = 520.dp).heightIn(max = 560.dp)
+                Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 18.dp, end = 14.dp)
+                    .fillMaxWidth(0.72f).widthIn(max = 520.dp).heightIn(max = 560.dp)
                     .background(Color(0xE6101722), RoundedCornerShape(16.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
@@ -932,10 +932,10 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
                     append(f.language ?: "idioma não informado")
                     append(" • ")
                     append(f.label ?: f.sampleMimeType ?: f.codecs ?: "formato desconhecido")
-                    if (!f.codecs.isNullOrBlank()) append(" • \${f.codecs}")
-                    if (f.channelCount > 0) append(" • \${f.channelCount} canais")
-                    if (f.sampleRate > 0) append(" • \${f.sampleRate} Hz")
-                    if (f.bitrate > 0) append(" • \${f.bitrate / 1000} kb/s")
+                    if (!f.codecs.isNullOrBlank()) append(" • ${f.codecs}")
+                    if (f.channelCount > 0) append(" • ${f.channelCount} canais")
+                    if (f.sampleRate > 0) append(" • ${f.sampleRate} Hz")
+                    if (f.bitrate > 0) append(" • ${f.bitrate / 1000} kb/s")
                     append(" • $supported$selected")
                 }
             }
@@ -943,23 +943,23 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
 
     return buildString {
         appendLine("ARQUIVO")
-        appendLine("Nome: \${uri.lastPathSegment?.substringAfterLast('/') ?: "não informado"}")
-        appendLine("Origem: \${uri.scheme ?: "?"} • MIME: \${sourceMime ?: "automático/não informado"}")
-        appendLine("Título: \${metadata?.title ?: "não informado"}")
-        appendLine("Duração: \${player.duration.takeIf { it > 0 }?.let { formatPlaybackTime(it) } ?: "não identificada"}")
-        appendLine("Posição: \${formatPlaybackTime(player.currentPosition)} • Velocidade: \${String.format(java.util.Locale.US, "%.2f", player.playbackParameters.speed)}x")
+        appendLine("Nome: ${uri.lastPathSegment?.substringAfterLast('/') ?: "não informado"}")
+        appendLine("Origem: ${uri.scheme ?: "?"} • MIME: ${sourceMime ?: "automático/não informado"}")
+        appendLine("Título: ${metadata?.title ?: "não informado"}")
+        appendLine("Duração: ${player.duration.takeIf { it > 0 }?.let { formatPlaybackTime(it) } ?: "não identificada"}")
+        appendLine("Posição: ${formatPlaybackTime(player.currentPosition)} • Velocidade: ${String.format(java.util.Locale.US, "%.2f", player.playbackParameters.speed)}x")
         appendLine()
         appendLine("VÍDEO")
         appendLine(if (video != null) {
             buildString {
-                append("\${video.width} × \${video.height}")
-                if (video.frameRate > 0f) append(" • \${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
+                append("${video.width} × ${video.height}")
+                if (video.frameRate > 0f) append(" • ${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
                 appendLine()
-                append("Codec/MIME: \${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
-                if (video.bitrate > 0) append(" • \${video.bitrate / 1000} kb/s")
+                append("Codec/MIME: ${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
+                if (video.bitrate > 0) append(" • ${video.bitrate / 1000} kb/s")
                 appendLine()
-                append("Cor: \${video.colorInfo?.let { "espaço=\${it.colorSpace}, faixa=\${it.colorRange}, transferência=\${it.colorTransfer}" } ?: "metadados não informados"}")
-                append(" • rotação=\${video.rotationDegrees}°")
+                append("Cor: ${video.colorInfo?.let { "espaço=${it.colorSpace}, faixa=${it.colorRange}, transferência=${it.colorTransfer}" } ?: "metadados não informados"}")
+                append(" • rotação=${video.rotationDegrees}°")
             }
         } else "Aguardando formato de vídeo")
         appendLine()
@@ -967,9 +967,9 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
         appendLine(if (audio != null) {
             buildString {
                 append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
-                append(" • \${audio.channelCount} canais • \${audio.sampleRate} Hz")
-                if (audio.bitrate > 0) append(" • \${audio.bitrate / 1000} kb/s")
-                append(" • \${audio.language ?: "idioma não informado"}")
+                append(" • ${audio.channelCount} canais • ${audio.sampleRate} Hz")
+                if (audio.bitrate > 0) append(" • ${audio.bitrate / 1000} kb/s")
+                append(" • ${audio.language ?: "idioma não informado"}")
             }
         } else "Nenhuma faixa ativa")
         appendLine()
@@ -977,12 +977,12 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
         appendLine(trackLines(audioTracks))
         appendLine()
         appendLine("LEGENDAS")
-        appendLine("Legendas desativadas: \${player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
+        appendLine("Legendas desativadas: ${player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
         appendLine(trackLines(textTracks))
         appendLine()
         appendLine("ESTADO DO PLAYER")
-        appendLine("Reproduzindo: \${player.isPlaying} • Estado: \${stateLabel(player.playbackState)}")
-        appendLine("Volume: \${String.format(java.util.Locale.US, "%.2f", player.volume)} • Grupos de faixas: \${tracks.size}")
+        appendLine("Reproduzindo: ${player.isPlaying} • Estado: ${stateLabel(player.playbackState)}")
+        appendLine("Volume: ${String.format(java.util.Locale.US, "%.2f", player.volume)} • Grupos de faixas: ${tracks.size}")
     }
 }
 
