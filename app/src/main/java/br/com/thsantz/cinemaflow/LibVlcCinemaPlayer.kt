@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
+import java.io.File
 import java.nio.ByteBuffer
 import android.system.Os
 import android.system.OsConstants
@@ -63,8 +64,20 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var aspectMenu by remember { mutableStateOf(false) }
     var selectedAspect by remember(uri) { mutableStateOf("Original") }
 
+    val libVlcLogFile = remember(context) { File(context.cacheDir, "cinemaflow-libvlc.log").also { it.delete() } }
     val libVlc = remember(context, uri) {
-        LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1500", "--network-caching=1000", "--avcodec-hw=any"))
+        // Keep native VLC diagnostics in the app-private cache so DVD navigator,
+        // libdvdread and filesystem errors can be inspected from the in-app report.
+        LibVLC(context, arrayListOf(
+            "--no-video-title-show",
+            "--file-caching=1500",
+            "--network-caching=1000",
+            "--avcodec-hw=any",
+            "--verbose=2",
+            "--file-logging",
+            "--logfile=${libVlcLogFile.absolutePath}",
+            "--log-verbose=2"
+        ))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
     var openStarted by remember(mediaPlayer, uri) { mutableStateOf(false) }
@@ -146,7 +159,22 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     MediaPlayer.Event.EncounteredError -> {
                         buffering = false
                         status = "Falha no mecanismo LibVLC"
-                        DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError; isoMode=$isoMode; eventDetails=" + event.toString())
+                        DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError; isoMode=$isoMode; eventType=" + event.type + "; eventDetails=Java event object has no native error text")
+                        // VLC dispatches the player event before all native log lines are
+                        // necessarily flushed. Read the private log slightly later.
+                        Thread {
+                            try {
+                                Thread.sleep(350)
+                                val nativeLog = libVlcLogFile.takeIf { it.exists() }?.readText()?.takeLast(1500).orEmpty()
+                                DiagnosticsLogger.record(
+                                    "LIBVLC_NATIVE_LOG",
+                                    if (nativeLog.isBlank()) "logFile=${libVlcLogFile.name}; emptyOrUnavailable=true"
+                                    else "logFile=${libVlcLogFile.name}; tail=$nativeLog"
+                                )
+                            } catch (t: Throwable) {
+                                DiagnosticsLogger.record("LIBVLC_NATIVE_LOG_ERROR", "${t.javaClass.simpleName}:${t.message}")
+                            }
+                        }.start()
                         onError(if (isoMode) "O LibVLC não conseguiu montar este DVD ISO. A leitura direta ainda falhou; o diagnóstico foi registrado." else "O mecanismo alternativo também não conseguiu abrir este arquivo. Consulte o relatório de diagnóstico.")
                     }
                 }
@@ -182,9 +210,16 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
             isoDescriptor.set(descriptor)
             val fdPath = "/proc/self/fd/${descriptor.fd}"
+            val fdAccess = if (isoMode) runCatching {
+                val original = Os.fstat(descriptor.fileDescriptor)
+                val target = Os.readlink(fdPath)
+                val checkFd = Os.open(fdPath, OsConstants.O_RDONLY, 0)
+                val reopened = try { Os.fstat(checkFd) } finally { Os.close(checkFd) }
+                "procFdReadable=true; target=$target; sameDevice=${original.st_dev == reopened.st_dev}; sameInode=${original.st_ino == reopened.st_ino}; size=${original.st_size}"
+            }.getOrElse { "procFdReadable=false; error=${it.javaClass.simpleName}:${it.message}" } else "not-applicable"
             DiagnosticsLogger.record(
                 if (isoMode) "DVD_ISO_DIRECT" else "LIBVLC_FD_INPUT",
-                "seekable=true; extraction=false; fd=${descriptor.fd}; isoMode=$isoMode"
+                "seekable=true; extraction=false; fd=${descriptor.fd}; isoMode=$isoMode; $fdAccess"
             )
 
             val media = if (isoMode) {
