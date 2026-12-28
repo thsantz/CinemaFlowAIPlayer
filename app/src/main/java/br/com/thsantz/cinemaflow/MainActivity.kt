@@ -367,6 +367,7 @@ private fun CinemaPlayer(
     var speedMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
+    var showMediaInfo by remember(uri) { mutableStateOf(false) }
     var currentPosition by remember(uri) { mutableLongStateOf(0L) }
     var totalDuration by remember(uri) { mutableLongStateOf(0L) }
     var scrubPosition by remember(uri) { mutableFloatStateOf(0f) }
@@ -723,10 +724,50 @@ private fun CinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     Text(formatPlaybackTime(totalDuration), color = Color(0xFFB7C4D6), fontSize = 12.sp)
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = {
+                        TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        showMediaInfo = !showMediaInfo
+                        DiagnosticsLogger.record("MEDIA_INFO_OVERLAY", "visible=$showMediaInfo")
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text(if (showMediaInfo) "INFO: LIGADA" else "INFO DO VÍDEO",
+                            color = if (showMediaInfo) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             Text("Toque na tela para ocultar os controles",
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
                 color = Color(0x99FFFFFF), fontSize = 9.sp)
+        }
+
+        if (showMediaInfo) {
+            Column(
+                Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 18.dp, end = 390.dp)
+                    .widthIn(max = 520.dp).heightIn(max = 560.dp)
+                    .background(Color(0xE6101722), RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("INFORMAÇÕES DO VÍDEO", color = Color(0xFF63E4F2), fontSize = 10.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
+                }
+                Text(buildDetailedMediaInfo(player, uri, mediaMimeType), color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
+            }
         }
 
         if (controlsVisible) {
@@ -821,18 +862,6 @@ private fun CinemaPlayer(
                     }
                     HorizontalDivider(color = Color(0x334D647E))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
-                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                            Text("ÁUDIO", color = Color.White, fontSize = 9.sp)
-                        }
-                        TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
-                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                            Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(
                             checked = subtitlesDisabled,
                             onCheckedChange = { subtitlesDisabled = it },
@@ -881,6 +910,79 @@ private fun ImageAdjustmentSlider(
                 inactiveTrackColor = Color(0x665D718C)
             )
         )
+    }
+}
+
+
+private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?): String {
+    val video = player.videoFormat
+    val audio = player.audioFormat
+    val metadata = player.currentMediaItem?.mediaMetadata
+    val tracks = player.currentTracks.groups
+    val audioTracks = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+    val textTracks = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
+    fun trackLines(groups: List<androidx.media3.common.Tracks.Group>): String =
+        groups.flatMap { group ->
+            (0 until group.length).map { index ->
+                val f = group.getTrackFormat(index)
+                val selected = if (group.isTrackSelected(index)) " • ATIVA" else ""
+                val supported = if (group.isTrackSupported(index)) "compatível" else "não suportada"
+                buildString {
+                    append("  - ")
+                    append(f.language ?: "idioma não informado")
+                    append(" • ")
+                    append(f.label ?: f.sampleMimeType ?: f.codecs ?: "formato desconhecido")
+                    if (!f.codecs.isNullOrBlank()) append(" • \${f.codecs}")
+                    if (f.channelCount > 0) append(" • \${f.channelCount} canais")
+                    if (f.sampleRate > 0) append(" • \${f.sampleRate} Hz")
+                    if (f.bitrate > 0) append(" • \${f.bitrate / 1000} kb/s")
+                    append(" • $supported$selected")
+                }
+            }
+        }.joinToString("\n").ifBlank { "  - Nenhuma faixa encontrada" }
+
+    return buildString {
+        appendLine("ARQUIVO")
+        appendLine("Nome: \${uri.lastPathSegment?.substringAfterLast('/') ?: "não informado"}")
+        appendLine("Origem: \${uri.scheme ?: "?"} • MIME: \${sourceMime ?: "automático/não informado"}")
+        appendLine("Título: \${metadata?.title ?: "não informado"}")
+        appendLine("Duração: \${player.duration.takeIf { it > 0 }?.let { formatPlaybackTime(it) } ?: "não identificada"}")
+        appendLine("Posição: \${formatPlaybackTime(player.currentPosition)} • Velocidade: \${String.format(java.util.Locale.US, "%.2f", player.playbackParameters.speed)}x")
+        appendLine()
+        appendLine("VÍDEO")
+        appendLine(if (video != null) {
+            buildString {
+                append("\${video.width} × \${video.height}")
+                if (video.frameRate > 0f) append(" • \${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
+                appendLine()
+                append("Codec/MIME: \${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
+                if (video.bitrate > 0) append(" • \${video.bitrate / 1000} kb/s")
+                appendLine()
+                append("Cor: \${video.colorInfo?.let { "espaço=\${it.colorSpace}, faixa=\${it.colorRange}, transferência=\${it.colorTransfer}" } ?: "metadados não informados"}")
+                append(" • rotação=\${video.rotationDegrees}°")
+            }
+        } else "Aguardando formato de vídeo")
+        appendLine()
+        appendLine("ÁUDIO ATIVO")
+        appendLine(if (audio != null) {
+            buildString {
+                append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
+                append(" • \${audio.channelCount} canais • \${audio.sampleRate} Hz")
+                if (audio.bitrate > 0) append(" • \${audio.bitrate / 1000} kb/s")
+                append(" • \${audio.language ?: "idioma não informado"}")
+            }
+        } else "Nenhuma faixa ativa")
+        appendLine()
+        appendLine("TODAS AS FAIXAS DE ÁUDIO")
+        appendLine(trackLines(audioTracks))
+        appendLine()
+        appendLine("LEGENDAS")
+        appendLine("Legendas desativadas: \${player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
+        appendLine(trackLines(textTracks))
+        appendLine()
+        appendLine("ESTADO DO PLAYER")
+        appendLine("Reproduzindo: \${player.isPlaying} • Estado: \${stateLabel(player.playbackState)}")
+        appendLine("Volume: \${String.format(java.util.Locale.US, "%.2f", player.volume)} • Grupos de faixas: \${tracks.size}")
     }
 }
 
