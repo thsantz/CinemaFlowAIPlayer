@@ -71,8 +71,8 @@ internal fun MpvDvdCinemaPlayer(
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
 
-    LaunchedEffect(controls, playing, loaded) {
-        if (controls && playing && loaded) {
+    LaunchedEffect(controls, loaded) {
+        if (controls && loaded) {
             delay(10_000)
             controls = false
             audioMenu = false
@@ -303,9 +303,6 @@ internal fun MpvDvdCinemaPlayer(
                     .background(Color(0xD908101C)).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White)
-                }
                 Column(Modifier.weight(1f)) {
                     Text("CINEMAFLOW • DVD", color = Color(0xFF63E4F2), fontSize = 10.sp)
                     Text(status, color = Color.LightGray, fontSize = 10.sp)
