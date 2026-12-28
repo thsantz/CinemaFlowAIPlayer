@@ -751,6 +751,9 @@ private fun CinemaPlayer(
                             DropdownMenuItem(
                                 text = { Text("Selecionar faixa…") },
                                 onClick = {
+                                    subtitlesDisabled = false
+                                    trackSelector.parameters = trackSelector.buildUponParameters()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
                                     subtitleMenu = false
                                     TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
                                 }
