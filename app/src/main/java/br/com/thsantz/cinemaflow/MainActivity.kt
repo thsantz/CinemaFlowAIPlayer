@@ -115,13 +115,10 @@ private fun CinemaFlowApp() {
                     val displayName = DvdIsoSupport.displayName(context, uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
                     val mime = context.contentResolver.getType(uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
                     if (DvdIsoSupport.isIso(context, uri)) {
-                        errorMessage = "Preparando DVD ISO… lendo VIDEO_TS."
-                        val extracted = DvdIsoSupport.prepareMainTitle(context, uri)
-                        videoUri = extracted
-                        videoMimeType = MimeTypes.VIDEO_PS
-                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${MimeTypes.VIDEO_PS}")
-                        errorMessage = null
-                    } else {
+                        // Keep the SAF URI; LibVLC reads the seekable descriptor in place.
+                        videoUri = uri
+                        videoMimeType = "application/x-cinemaflow-dvd-iso"
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_DIRECT; name=${displayName.take(80)}; sourceMime=$mime; extraction=false; backend=libvlc-dvdnav")                    } else {
                         val isVob = DvdIsoSupport.isMpegProgramStream(context, uri, displayName, mime)
                         videoMimeType = if (isVob) MimeTypes.VIDEO_PS else null
                         DiagnosticsLogger.record("MEDIA_OPEN", "kind=${if (isVob) "MPEG_PS" else "AUTO"}; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${videoMimeType ?: "auto"}")
@@ -341,8 +338,9 @@ private fun CinemaPlayer(
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
-    if (mediaMimeType == MimeTypes.VIDEO_PS) {
-        LibVlcCinemaPlayer(uri = uri, onBack = onBack, onError = onError)
+    if (mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso") {
+        LibVlcCinemaPlayer(uri = uri, isoMode = mediaMimeType == "application/x-cinemaflow-dvd-iso",
+            onBack = onBack, onError = onError)
         return
     }
     val context = LocalContext.current
@@ -355,7 +353,7 @@ private fun CinemaPlayer(
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
-    val isDvdIsoPlayback = remember(uri) { uri.scheme == "file" && uri.lastPathSegment?.startsWith("cinemaflow_dvd_") == true }
+    val isDvdIsoPlayback = remember(uri, mediaMimeType) { mediaMimeType == "application/x-cinemaflow-dvd-iso" }
     var dvdUpscaleHeight by remember(uri) { mutableIntStateOf(if (isDvdIsoPlayback) 720 else 0) }
     var dvdUpscaleMenu by remember { mutableStateOf(false) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
