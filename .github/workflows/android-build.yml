@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ main, feature/libvlc-audio-engine ]
+    branches: [ main, feature/libvlc-audio-engine, feature/universal-player-no-interpolation ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
