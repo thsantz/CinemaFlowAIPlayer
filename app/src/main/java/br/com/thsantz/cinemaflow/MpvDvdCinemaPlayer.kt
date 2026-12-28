@@ -55,6 +55,7 @@ internal fun MpvDvdCinemaPlayer(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val subtitleStyle = rememberSubtitleStyle()
     val main = remember { Handler(Looper.getMainLooper()) }
     val surface = remember { SurfaceView(context) }
     var descriptor by remember(uri) { mutableStateOf<ParcelFileDescriptor?>(null) }
@@ -136,6 +137,25 @@ internal fun MpvDvdCinemaPlayer(
             appendLine()
             appendLine("FAIXAS")
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
+        }
+    }
+
+    LaunchedEffect(subtitleStyle.value, engine) {
+        engine?.let { mpv ->
+            val style = subtitleStyle.value
+            runCatching {
+                mpv.setPropertyString("sub-font", style.fontFamily)
+                mpv.setPropertyString("sub-font-size", style.fontSize.toInt().toString())
+                mpv.setPropertyString("sub-color", style.hexColor())
+                mpv.setPropertyString("sub-border-color", "#000000")
+                mpv.setPropertyString("sub-border-size", "3")
+                mpv.setPropertyString("sub-bold", if (style.bold) "yes" else "no")
+                mpv.setPropertyString("sub-align-y", "bottom")
+                mpv.setPropertyString("sub-pos", "100")
+            }.onFailure {
+                DiagnosticsLogger.record("MPV_SUBTITLE_STYLE_ERROR", it.message ?: it.javaClass.simpleName)
+            }
+            DiagnosticsLogger.record("MPV_SUBTITLE_STYLE", "font=${style.fontFamily}; size=${style.fontSize}; color=${style.hexColor()}; bold=${style.bold}")
         }
     }
 
@@ -529,6 +549,7 @@ internal fun MpvDvdCinemaPlayer(
                             )
                         }
                     }
+                    SubtitleStyleButton(subtitleStyle)
                     Box {
                         TextButton(onClick = {
                             engine?.let { refreshTrackLists(it); subtitleMenu = true }
