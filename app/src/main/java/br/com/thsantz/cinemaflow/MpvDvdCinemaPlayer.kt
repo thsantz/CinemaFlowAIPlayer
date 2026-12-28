@@ -88,8 +88,9 @@ internal fun MpvDvdCinemaPlayer(
             val language = mpv.getPropertyString("track-list/$index/lang")
             val title = mpv.getPropertyString("track-list/$index/title")
             val codec = mpv.getPropertyString("track-list/$index/codec")
-            val channels = mpv.getPropertyString("track-list/$index/audio-channels")
-                ?: mpv.getPropertyString("track-list/$index/demux-channel-count")
+            val channelLayout = mpv.getPropertyString("track-list/$index/audio-channels")
+            val channelCount = mpv.getPropertyInt("track-list/$index/demux-channel-count")
+            val channels = channelLayout ?: channelCount?.let { "$it canais" }
             val selected = mpv.getPropertyBoolean("track-list/$index/selected") == true
             val label = buildString {
                 append("Faixa $id")
@@ -216,7 +217,14 @@ internal fun MpvDvdCinemaPlayer(
             val directFdInput = "fd://" + fd.fd
             var fileLoaded = false
             val observer = object : MPVLib.EventObserver {
-                override fun eventProperty(property: String) {}
+                override fun eventProperty(property: String) {
+                    if (property == "track-list") {
+                        main.post { engine?.let { mpv ->
+                            refreshTrackLists(mpv)
+                            refreshVideoInfo(mpv)
+                        } }
+                    }
+                }
                 override fun eventProperty(property: String, value: Long) {}
                 override fun eventProperty(property: String, value: String) {}
                 override fun eventProperty(property: String, value: Double) {
@@ -283,6 +291,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                         mpv.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                         mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                        mpv.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                         mpv.attachSurface(holder.surface)
                         engine = mpv
                         val input = if (isoMode) "dvd://" else directFdInput
@@ -425,6 +434,32 @@ internal fun MpvDvdCinemaPlayer(
                         enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (isoMode && dvdNavigationVisible) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowUp, "DVD para cima", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "left")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowLeft, "DVD para esquerda", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "select")) }, enabled = loaded) {
+                            Icon(Icons.Default.Check, "Confirmar opção do DVD", tint = Color(0xFF63E4F2))
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "right")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowRight, "DVD para direita", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded) {
+                            Icon(Icons.Default.KeyboardArrowDown, "DVD para baixo", tint = Color.White)
+                        }
+                        TextButton(onClick = { engine?.command(arrayOf("discnav", "prev")) }, enabled = loaded) {
+                            Text("VOLTAR", color = Color.White, fontSize = 9.sp)
+                        }
                     }
                 }
                 Slider(
