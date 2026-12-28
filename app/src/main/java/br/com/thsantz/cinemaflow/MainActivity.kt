@@ -343,14 +343,10 @@ private fun CinemaPlayer(
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
-    val isDvdIsoPlayback = remember(uri, mediaMimeType) { mediaMimeType == "application/x-cinemaflow-dvd-iso" }
-    var dvdUpscaleHeight by remember(uri) { mutableIntStateOf(if (isDvdIsoPlayback) 720 else 0) }
-    var dvdUpscaleMenu by remember { mutableStateOf(false) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var stereoCompatibility by remember(uri) { mutableStateOf(true) }
     var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
-    var dolbyVisionEnabled by remember(uri) { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -401,7 +397,7 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
     }
 
-    val player = remember(uri, trackSelector, dvdUpscaleHeight) {
+    val player = remember(uri, trackSelector) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -766,29 +762,7 @@ private fun CinemaPlayer(
                     HorizontalDivider(color = Color(0x334D647E))
                     if (isDvdIsoPlayback) {
                         HorizontalDivider(color = Color(0x334D647E))
-                        Text("UPSCALE DO DVD • GPU", color = Color(0xFFFFC36B),
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Box {
-                            TextButton(onClick = { dvdUpscaleMenu = true }) {
-                                Text(if (dvdUpscaleHeight == 0) "RESOLUÇÃO ORIGINAL" else "${dvdUpscaleHeight}P • ESCALONAMENTO GPU",
-                                    color = Color.White, fontSize = 10.sp)
-                            }
-                            DropdownMenu(expanded = dvdUpscaleMenu, onDismissRequest = { dvdUpscaleMenu = false }) {
-                                listOf(0 to "Original (480p)", 720 to "Upscale 720p", 1080 to "Upscale 1080p").forEach { (height, label) ->
-                                    DropdownMenuItem(text = { Text(label) }, onClick = {
-                                        resumePositionMs = player.currentPosition
-                                        resumeWhenReady = player.playWhenReady
-                                        dvdUpscaleHeight = height
-                                        dvdUpscaleMenu = false
-                                        DiagnosticsLogger.record("DVD_UPSCALE", "height=$height; method=Media3 Presentation GPU")
-                                    })
-                                }
-                            }
-                        }
-                        Text("Escalonamento por GPU para 720p/1080p; não é super-resolução por IA nem recupera detalhes ausentes do DVD.",
-                            color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
-                    }
-                    Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
+                        Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(
@@ -856,18 +830,7 @@ private fun CinemaPlayer(
                         )
                         Text("Desativar todas as legendas", color = Color.White, fontSize = 10.sp)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("DOLBY VISION", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = dolbyVisionEnabled, onCheckedChange = {
-                            resumePositionMs = player.currentPosition
-                            resumeWhenReady = player.playWhenReady
-                            dolbyVisionEnabled = it
-                        })
-                        Text(if (dolbyVisionEnabled) "ATIVADO" else "DESATIVADO",
-                            color = if (dolbyVisionEnabled) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
-                            fontSize = 8.sp)
-                    }
+                    Text("HDR em modo automático: o player preserva o sinal original quando o decodificador e a tela oferecem suporte.", color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
                     Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
                 }
             }
