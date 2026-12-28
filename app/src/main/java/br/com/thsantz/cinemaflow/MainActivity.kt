@@ -377,7 +377,7 @@ private fun DvdPlaybackRouter(
             )
         }
         Row(
-            Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp)
+            Modifier.align(Alignment.BottomEnd).padding(bottom = 104.dp, end = 14.dp)
                 .background(Color(0xCC101827), RoundedCornerShape(14.dp))
                 .padding(horizontal = 5.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
