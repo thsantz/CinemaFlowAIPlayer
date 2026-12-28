@@ -48,6 +48,9 @@ android {
         versionName = "0.11.1"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
+    packaging {
+        jniLibs { pickFirsts += "**/libc++_shared.so" }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -63,7 +66,7 @@ kotlin {
     }
 }
 dependencies {
-    implementation(files(dvdMpvAar))
+    implementation(files(dvdMpvAar).builtBy(downloadDvdMpvAar))
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
