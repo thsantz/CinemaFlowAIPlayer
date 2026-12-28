@@ -39,7 +39,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
-    implementation("io.put:media3-ffmpeg-decoder:1.11.1+2")
+    implementation("io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.16.0")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
