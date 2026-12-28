@@ -124,23 +124,31 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         val layout = videoLayout ?: return@LaunchedEffect
         try {
             mediaPlayer.attachViews(layout, null, true, false)
-            val media = if (isoMode) {
-                val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
-                    ?: error("O provedor não disponibilizou acesso direto ao ISO.")
-                try {
-                    // DVD navigation requires random access; pipes are not valid ISO sources.
-                    Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
-                    isoDescriptor.set(descriptor)
-                    val dvdMrl = Uri.parse("dvd:///proc/self/fd/" + descriptor.fd)
-                    DiagnosticsLogger.record("DVD_ISO_DIRECT", "seekable=true; extraction=false; mrl=$dvdMrl")
-                    Media(libVlc, dvdMrl)
-                } catch (t: Throwable) {
-                    descriptor.close()
-                    throw IllegalStateException("Este provedor não permite leitura aleatória do ISO sem extração. Tente abrir o arquivo no armazenamento interno do aparelho.", t)
-                }
-            } else Media(libVlc, uri)
+            // Use LibVLC's native FileDescriptor input for SAF content:// URIs.
+            // Passing content:// directly to nativeNewFromLocation is not supported by
+            // every Android document provider and was throwing IllegalStateException.
+            val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("O provedor não disponibilizou acesso ao arquivo.")
+            val media = try {
+                // DVD navigation and MPEG-PS seeking both require a seekable source.
+                Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
+                isoDescriptor.set(descriptor)
+                DiagnosticsLogger.record(
+                    if (isoMode) "DVD_ISO_DIRECT" else "LIBVLC_FD_INPUT",
+                    "seekable=true; extraction=false; fd=" + descriptor.fd + "; isoMode=" + isoMode
+                )
+                Media(libVlc, descriptor.fileDescriptor)
+            } catch (t: Throwable) {
+                descriptor.close()
+                throw IllegalStateException(
+                    if (isoMode) "Não foi possível entregar o ISO diretamente ao LibVLC."
+                    else "Não foi possível entregar o arquivo ao LibVLC.",
+                    t
+                )
+            }
             try {
                 if (isoMode) {
+                    // Let VLC's DVD demuxer inspect the ISO image from the seekable FD.
                     media.addOption(":demux=dvdnav")
                     media.addOption(":dvdnav-caching=1000")
                 }
