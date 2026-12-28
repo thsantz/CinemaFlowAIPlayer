@@ -126,7 +126,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         try {
             // Attach exactly once for this MediaPlayer/layout pair. Calling attachViews()
             // twice makes AWindow.setView() throw "Can't set view when already attached".
-            if (!mediaPlayer.vlcVout.areViewsAttached()) {
+            if (!mediaPlayer.getVLCVout().areViewsAttached()) {
                 mediaPlayer.attachViews(layout, null, true, false)
                 DiagnosticsLogger.record("LIBVLC_SURFACE", "attached=true; uri=$uri")
             }
