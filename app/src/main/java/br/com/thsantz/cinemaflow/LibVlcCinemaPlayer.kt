@@ -64,8 +64,8 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var aspectMenu by remember { mutableStateOf(false) }
     var selectedAspect by remember(uri) { mutableStateOf("Original") }
 
-    LaunchedEffect(controlsVisible, playing) {
-        if (controlsVisible && playing) {
+    LaunchedEffect(controlsVisible) {
+        if (controlsVisible) {
             delay(10_000)
             controlsVisible = false
             audioMenu = false
