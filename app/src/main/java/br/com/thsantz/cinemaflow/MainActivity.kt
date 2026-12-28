@@ -365,6 +365,8 @@ private fun CinemaPlayer(
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
+    var subtitleMenu by remember { mutableStateOf(false) }
+    var aspectMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
     var showMediaInfo by remember(uri) { mutableStateOf(false) }
@@ -730,10 +732,53 @@ private fun CinemaPlayer(
                     }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
                         Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
-                    TextButton(onClick = {
-                        TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
-                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                        Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Box {
+                        TextButton(onClick = { subtitleMenu = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                            Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = subtitleMenu, onDismissRequest = { subtitleMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Desativar legendas") },
+                                onClick = {
+                                    subtitlesDisabled = true
+                                    trackSelector.parameters = trackSelector.buildUponParameters()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                    subtitleMenu = false
+                                    DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=true; source=playback_bar")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Selecionar faixa…") },
+                                onClick = {
+                                    subtitleMenu = false
+                                    TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
+                                }
+                            )
+                        }
+                    }
+                    Box {
+                        val aspectLabel = when (aspectMode) {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "TELA: CORTAR"
+                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "TELA: ESTICAR"
+                            else -> "TELA: AJUSTAR"
+                        }
+                        TextButton(onClick = { aspectMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(aspectLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
+                            listOf(
+                                "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                                "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            ).forEach { (label, mode) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, color = if (aspectMode == mode) Color(0xFF168C9A) else Color.Unspecified) },
+                                    onClick = { aspectMode = mode; aspectMenu = false }
+                                )
+                            }
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = {
@@ -813,24 +858,6 @@ private fun CinemaPlayer(
                     Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text("Processamento de cor desativado para preservar as cores e a faixa dinâmica do arquivo.", color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
-                    Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf(
-                            "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                            "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-                            "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        ).forEach { (label, mode) ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = aspectMode == mode,
-                                    onClick = { aspectMode = mode },
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Text(label, color = Color.White, fontSize = 10.sp)
-                            }
-                        }
-                    }
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
