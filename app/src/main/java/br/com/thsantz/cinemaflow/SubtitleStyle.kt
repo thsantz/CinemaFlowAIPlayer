@@ -152,7 +152,7 @@ private fun SubtitleStyleDialog(style: MutableState<SubtitleStyle>, onDismiss: (
                     Switch(checked = current.bold, onCheckedChange = { style.value = current.copy(bold = it) })
                 }
                 Text(
-                    "Padrão VHS: amarelo, negrito e sombra/contorno escuro. As preferências ficam salvas para os próximos vídeos.",
+                    "Padrão VHS: amarelo, negrito e contorno escuro. Preferências salvas para os próximos vídeos. Legendas gráficas (como as internas de DVD/PGS) são imagens: nelas, fonte e cor não podem ser trocadas; o tamanho pode ser ajustado quando o player permitir.",
                     color = Color(0xFF9BAAC2), fontSize = 10.sp, lineHeight = 14.sp
                 )
             }
