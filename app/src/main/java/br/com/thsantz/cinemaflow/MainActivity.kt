@@ -354,8 +354,17 @@ private fun DvdPlaybackRouter(
                 backend = "LIBVLC"
             }
             "LIBVLC" -> LibVlcCinemaPlayer(uri, isIso, onBack) { message ->
-                if (!isIso) backend = "MEDIA3"
-                else {
+                if (!isIso) {
+                    DiagnosticsLogger.record("DVD_VOB_ALL_ENGINES_FAILED", message)
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "video/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, "Abrir VOB com"))
+                        DiagnosticsLogger.record("DVD_EXTERNAL_PLAYER", "chooser launched; format=VOB")
+                    }.onFailure { onError("mpv e LibVLC não conseguiram abrir este VOB. Nenhum player externo foi encontrado.") }
+                } else {
                     DiagnosticsLogger.record("DVD_ISO_ALL_ENGINES_FAILED", message)
                     onError("mpv e LibVLC não conseguiram abrir este ISO. Você ainda pode encaminhá-lo a outro aplicativo compatível.")
                 }
@@ -386,10 +395,14 @@ private fun DvdPlaybackRouter(
                             DiagnosticsLogger.record("DVD_EXTERNAL_PLAYER", "chooser launched; format=ISO")
                         }.onFailure { onError("Nenhum aplicativo externo aceitou abrir este ISO.") }
                     }
-                } else backend = when (backend) {
-                    "MPV" -> "LIBVLC"
-                    "LIBVLC" -> "MEDIA3"
-                    else -> "MPV"
+                } else if (backend == "MPV") backend = "LIBVLC"
+                else {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "video/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(intent, "Abrir VOB com")) }
+                        .onFailure { onError("Nenhum aplicativo externo aceitou abrir este VOB.") }
                 }
             }) {
                 Text(
