@@ -190,7 +190,10 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             val media = if (isoMode) {
                 // Use VLC's DVD MRL and the documented dvd-device option.
                 // /proc/self/fd keeps the SAF descriptor seekable without extraction.
-                Media(libVlc, "dvd://$fdPath").apply {
+                // VLC expects the DVD MRL itself to be dvd://; the image path is
+                // supplied only through dvd-device. Appending the path to the MRL
+                // creates an ambiguous dvd:///proc/... URL on Android.
+                Media(libVlc, "dvd://").apply {
                     addOption(":dvd-device=$fdPath")
                     addOption(":dvdnav-caching=1500")
                     addOption(":file-caching=1500")
@@ -426,10 +429,54 @@ private fun probeIsoImage(context: android.content.Context, uri: Uri): String {
             val stream = FileInputStream(pfd.fileDescriptor)
             val channel = stream.channel
             channel.position(32769L)
-            val signature = ByteBuffer.allocate(5)
-            while (signature.hasRemaining() && channel.read(signature) > 0) Unit
-            val pvd = String(signature.array(), Charsets.US_ASCII)
-            "fileSize=$size; iso9660Pvd=${pvd == "CD001"}; pvdSignature=$pvd; seekable=true"
+            fun readAt(offset: Long, count: Int): ByteArray {
+                channel.position(offset.coerceAtLeast(0L))
+                val buffer = ByteBuffer.allocate(count)
+                while (buffer.hasRemaining() && channel.read(buffer) > 0) Unit
+                return buffer.array().copyOf(buffer.position())
+            }
+            fun u16(data: ByteArray, offset: Int): Int =
+                if (offset + 1 < data.size) (data[offset].toInt() and 0xFF) or
+                    ((data[offset + 1].toInt() and 0xFF) shl 8) else 0
+            fun u32(data: ByteArray, offset: Int): Long =
+                if (offset + 3 < data.size) (data[offset].toLong() and 0xFF) or
+                    ((data[offset + 1].toLong() and 0xFF) shl 8) or
+                    ((data[offset + 2].toLong() and 0xFF) shl 16) or
+                    ((data[offset + 3].toLong() and 0xFF) shl 24) else 0L
+
+            val pvdBytes = readAt(16L * 2048L, 2048)
+            val pvd = if (pvdBytes.size >= 6) String(pvdBytes, 1, 5, Charsets.US_ASCII) else ""
+            val anchor = readAt(256L * 2048L, 16)
+            val udfAnchor = u16(anchor, 0) == 2
+            val vrs = readAt(16L * 2048L, 32 * 2048)
+            val vrsText = String(vrs, Charsets.ISO_8859_1)
+            val udfRecognized = vrsText.contains("NSR02") || vrsText.contains("NSR03")
+            var videoTs = false
+            if (pvdBytes.size >= 190) {
+                val rootRecordOffset = 156
+                val rootExtent = u32(pvdBytes, rootRecordOffset + 2)
+                val rootLength = u32(pvdBytes, rootRecordOffset + 10).coerceIn(0L, 2L * 1024L * 1024L)
+                if (rootExtent > 0 && rootLength > 0) {
+                    val root = readAt(rootExtent * 2048L, rootLength.toInt())
+                    var cursor = 0
+                    while (cursor < root.size) {
+                        val recordLength = root[cursor].toInt() and 0xFF
+                        if (recordLength == 0) {
+                            cursor = ((cursor / 2048) + 1) * 2048
+                            continue
+                        }
+                        if (recordLength < 34 || cursor + recordLength > root.size) break
+                        val nameLength = root[cursor + 32].toInt() and 0xFF
+                        if (nameLength > 0 && cursor + 33 + nameLength <= root.size) {
+                            val entryName = String(root, cursor + 33, nameLength, Charsets.US_ASCII)
+                                .substringBefore(';').trimEnd('.').uppercase(java.util.Locale.ROOT)
+                            if (entryName == "VIDEO_TS") videoTs = true
+                        }
+                        cursor += recordLength
+                    }
+                }
+            }
+            "fileSize=$size; iso9660Pvd=${pvd == "CD001"}; pvdSignature=$pvd; udfAnchor=$udfAnchor; udfRecognized=$udfRecognized; videoTsDirectory=$videoTs; seekable=true"
         } ?: "descriptor=unavailable"
     } catch (t: Throwable) {
         "probeError=${t.javaClass.simpleName}:${t.message}"
