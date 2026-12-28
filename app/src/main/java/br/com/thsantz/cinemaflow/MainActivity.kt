@@ -442,7 +442,7 @@ private fun CinemaPlayer(
         builtPlayer.setHandleAudioBecomingNoisy(true)
         builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
         builtPlayer.volume = 1f
-        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=${dolbyVisionEnabled ? "ENABLED" : "DISABLED"}; compatible DV fallback when disabled; extensionRenderers=prefer; audioFocus=managed")
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=${if (dolbyVisionEnabled) "ENABLED" else "DISABLED"}; compatible DV fallback when disabled; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
