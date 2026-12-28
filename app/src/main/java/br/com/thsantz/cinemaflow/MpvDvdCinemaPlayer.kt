@@ -146,6 +146,7 @@ internal fun MpvDvdCinemaPlayer(
             runCatching {
                 mpv.setPropertyString("sub-font", style.fontFamily)
                 mpv.setPropertyString("sub-font-size", style.fontSize.toInt().toString())
+                mpv.setPropertyString("sub-scale", (style.fontSize / 26f).toString())
                 mpv.setPropertyString("sub-color", style.hexColor())
                 mpv.setPropertyString("sub-border-color", "#000000")
                 mpv.setPropertyString("sub-border-size", "3")
