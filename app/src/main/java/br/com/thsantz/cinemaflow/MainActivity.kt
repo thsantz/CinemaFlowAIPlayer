@@ -395,6 +395,7 @@ private fun CinemaPlayer(
     }
     val context = LocalContext.current
     val activity = context as? ComponentActivity
+    val subtitleStyle = rememberSubtitleStyle()
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
     val deviceProfile = remember(context) { DeviceProfile.read(context) }
     val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
@@ -693,6 +694,23 @@ private fun CinemaPlayer(
                     view.player = player
                 }
                 view.resizeMode = aspectMode
+                view.subtitleView?.apply {
+                    val style = subtitleStyle.value
+                    setStyle(
+                        androidx.media3.ui.CaptionStyleCompat(
+                            style.colorHex.toInt(),
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            android.graphics.Typeface.create(
+                                style.fontFamily,
+                                if (style.bold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+                            )
+                        )
+                    )
+                    setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSize)
+                }
             },
             onRelease = { view ->
                 view.player = null
@@ -770,6 +788,7 @@ private fun CinemaPlayer(
                     }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
                         Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
+                    SubtitleStyleButton(subtitleStyle)
                     Box {
                         TextButton(onClick = { subtitleMenu = true },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
