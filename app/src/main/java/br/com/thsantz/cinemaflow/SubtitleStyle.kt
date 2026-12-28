@@ -40,7 +40,7 @@ internal data class SubtitleStyle(
             .apply()
     }
 
-    fun color(): Color = Color(colorHex)
+    fun color(): Color = Color(colorHex.toInt())
     fun hexColor(): String = "#%06X".format(java.util.Locale.ROOT, colorHex and 0xFFFFFF)
     fun vlcColor(): Int = (colorHex and 0xFFFFFF).toInt()
 }
@@ -73,7 +73,7 @@ private fun SubtitleStyleDialog(style: MutableState<SubtitleStyle>, onDismiss: (
         "Branco" to 0xFFFFFFFFL,
         "Amarelo" to 0xFFFFFF00L,
         "Verde" to 0xFF80E080L,
-        "Ciano" to 0xFF70E8FFFFL,
+        "Ciano" to 0xFF70E8FFL,
         "Rosa" to 0xFFFF80B5L
     )
     val fonts = listOf("Sans-serif" to "sans-serif", "Serifada" to "serif", "Monoespaçada" to "monospace")
@@ -139,7 +139,7 @@ private fun SubtitleStyleDialog(style: MutableState<SubtitleStyle>, onDismiss: (
                         Surface(
                             onClick = { style.value = current.copy(colorHex = hex) },
                             shape = CircleShape,
-                            color = Color(hex),
+                            color = Color(hex.toInt()),
                             border = if (current.colorHex == hex) androidx.compose.foundation.BorderStroke(3.dp, Color(0xFF63E4F2))
                                 else androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                             modifier = Modifier.size(30.dp)
