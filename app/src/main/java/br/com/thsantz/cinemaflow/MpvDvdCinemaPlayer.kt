@@ -76,6 +76,7 @@ internal fun MpvDvdCinemaPlayer(
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
+    var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -299,10 +300,9 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
                         mpv.setOptionString("hwdec", "mediacodec-copy")
-                        // DVD/VOB MPEG-2 is often interlaced. Auto mode only
-                        // deinterlaces frames FFmpeg identifies as interlaced.
-                        mpv.setOptionString("deinterlace", "auto")
-                        mpv.setOptionString("deinterlace-field-parity", "auto")
+                        // BWDIF is applied only to frames marked interlaced; send_frame
+                        // preserves the source frame rate and avoids doubling the workload.
+                        mpv.setOptionString("vf", "lavfi=[bwdif=mode=send_frame:parity=auto:deint=interlaced]")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -437,7 +437,7 @@ internal fun MpvDvdCinemaPlayer(
                             }
                             dvdNavigationVisible = true
                             status = "Abrindo menu principal do disco…"
-                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=loadfile-dvd-menu; loaded=$loaded; dvdDevice=" + (stagedIsoPath ?: "unknown)")
+                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=loadfile-dvd-menu; loaded=$loaded; dvdDevice=" + (stagedIsoPath ?: "unknown"))
                         },
                         enabled = loaded,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -489,6 +489,37 @@ internal fun MpvDvdCinemaPlayer(
                         enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdUpscaleEnabled
+                                val result = runCatching {
+                                    if (next) {
+                                        mpv.command(arrayOf("vf", "add", "@dvd_upscale:scale=1920:1080:force_original_aspect_ratio=decrease:flags=bicubic"))
+                                    } else {
+                                        mpv.command(arrayOf("vf", "remove", "@dvd_upscale"))
+                                    }
+                                }
+                                if (result.isSuccess) {
+                                    dvdUpscaleEnabled = next
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "enabled=$next; target=1920x1080; filter=bicubic")
+                                } else {
+                                    Toast.makeText(context, "Não foi possível alterar o upscale", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            if (dvdUpscaleEnabled) "UPSCALE 1080P: ON" else "UPSCALE 1080P: OFF",
+                            color = if (dvdUpscaleEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     IconButton(
                         onClick = {
