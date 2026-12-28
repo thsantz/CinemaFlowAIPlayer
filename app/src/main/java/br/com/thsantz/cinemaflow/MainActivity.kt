@@ -369,6 +369,7 @@ private fun CinemaPlayer(
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var stereoCompatibility by remember(uri) { mutableStateOf(true) }
     var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
+    var dolbyVisionEnabled by remember(uri) { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -420,12 +421,11 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
     }
 
-    val playback = remember(uri, trackSelector, dvdUpscaleHeight) {
-        // Disable the Dolby Vision decoder path. Media3 can fall back to the compatible
-        // HEVC base layer for backward-compatible DV profiles (notably Profile 8).
-        // Profiles without an HDR10-compatible base layer cannot be converted by this.
+    val playback = remember(uri, trackSelector, dvdUpscaleHeight, dolbyVisionEnabled) {
+        // The Dolby Vision decoder path is user-selectable. When disabled, Media3
+        // falls back to a compatible HEVC base layer where the stream provides one.
         val dvDisabledCodecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
-            if (mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+            if (!dolbyVisionEnabled && mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
                 emptyList()
             } else {
                 MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
@@ -442,7 +442,7 @@ private fun CinemaPlayer(
         builtPlayer.setHandleAudioBecomingNoisy(true)
         builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
         builtPlayer.volume = 1f
-        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=DISABLED; compatible DV uses HEVC base layer; extensionRenderers=prefer; audioFocus=managed")
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer restored; decoderFallback=true; DolbyVisionDecoder=${dolbyVisionEnabled ? "ENABLED" : "DISABLED"}; compatible DV fallback when disabled; extensionRenderers=prefer; audioFocus=managed")
         val motion = SmoothMotion.install(
             builtPlayer, context,
             SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
@@ -850,7 +850,7 @@ private fun CinemaPlayer(
                                 Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
                             }
                             DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                                listOf(48, 60, 90, 120).forEach { fps ->
+                                listOf(40, 48, 50, 60, 70, 90).forEach { fps ->
                                     DropdownMenuItem(
                                         text = { Text("${fps} FPS") },
                                         onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
@@ -954,6 +954,18 @@ private fun CinemaPlayer(
                             modifier = Modifier.size(34.dp)
                         )
                         Text("Desativar todas as legendas", color = Color.White, fontSize = 10.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("DOLBY VISION", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = dolbyVisionEnabled, onCheckedChange = {
+                            resumePositionMs = player.currentPosition
+                            resumeWhenReady = player.playWhenReady
+                            dolbyVisionEnabled = it
+                        })
+                        Text(if (dolbyVisionEnabled) "ATIVADO" else "DESATIVADO",
+                            color = if (dolbyVisionEnabled) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
+                            fontSize = 8.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
