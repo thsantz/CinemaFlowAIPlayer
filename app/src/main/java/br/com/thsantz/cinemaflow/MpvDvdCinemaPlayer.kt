@@ -27,6 +27,7 @@ import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.io.File
 
 /** DVD-focused libmpv backend. The pinned AAR includes libdvdnav and libdvdread. */
 @Composable
@@ -41,6 +42,7 @@ internal fun MpvDvdCinemaPlayer(
     val main = remember { Handler(Looper.getMainLooper()) }
     val surface = remember { SurfaceView(context) }
     var descriptor by remember(uri) { mutableStateOf<ParcelFileDescriptor?>(null) }
+    var stagedIsoPath by remember(uri) { mutableStateOf<String?>(null) }
     var engine by remember { mutableStateOf<MPVLib?>(null) }
     var loaded by remember(uri) { mutableStateOf(false) }
     var playing by remember(uri) { mutableStateOf(false) }
@@ -49,20 +51,69 @@ internal fun MpvDvdCinemaPlayer(
     var status by remember(uri) { mutableStateOf("Preparando mpv DVD…") }
     var controls by remember { mutableStateOf(true) }
 
-    LaunchedEffect(uri) {
-        descriptor = withContext(Dispatchers.IO) {
-            context.contentResolver.openFileDescriptor(uri, "r")
+    LaunchedEffect(uri, isoMode) {
+        var opened: ParcelFileDescriptor? = null
+        try {
+            opened = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(uri, "r") }
+            if (opened != null && isoMode) {
+                val staged = withContext(Dispatchers.IO) {
+                    val sourceSize = opened!!.statSize
+                    check(sourceSize > 0L) { "Tamanho da ISO inválido." }
+                    check(context.cacheDir.usableSpace >= sourceSize + 128L * 1024L * 1024L) { "Não há espaço para preparar a ISO no cache." }
+                    val dir = File(context.cacheDir, "dvd-iso").apply { mkdirs() }
+                    val name = "dvd-image-" + Integer.toHexString(uri.toString().hashCode()) + ".iso"
+                    val target = File(dir, name)
+                    if (!target.isFile || target.length() != sourceSize) {
+                        target.delete()
+                        val partial = File(dir, name + ".part")
+                        partial.delete()
+                        val duplicate = ParcelFileDescriptor.dup(opened!!.fileDescriptor)
+                        android.system.Os.lseek(duplicate.fileDescriptor, 0L, android.system.OsConstants.SEEK_SET)
+                        try {
+                            ParcelFileDescriptor.AutoCloseInputStream(duplicate).use { input ->
+                                partial.outputStream().buffered(1024 * 1024).use { output ->
+                                    val buffer = ByteArray(1024 * 1024)
+                                    var copied = 0L
+                                    var reported = 0L
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        output.write(buffer, 0, count)
+                                        copied += count
+                                        if (copied - reported >= 256L * 1024L * 1024L) {
+                                            reported = copied
+                                            DiagnosticsLogger.record("MPV_DVD_ISO_STAGE_PROGRESS", "copiedBytes=" + copied + "; totalBytes=" + sourceSize)
+                                        }
+                                    }
+                                    output.flush()
+                                    check(copied == sourceSize) { "Cópia ISO incompleta: " + copied + "/" + sourceSize }
+                                }
+                            }
+                        } catch (t: Throwable) { partial.delete(); throw t }
+                        check(partial.renameTo(target)) { "Falha ao finalizar cópia ISO." }
+                    }
+                    check(target.canRead() && target.length() == sourceSize) { "ISO temporária ilegível ou incompleta." }
+                    DiagnosticsLogger.record("MPV_DVD_ISO_STAGED", "path=" + target.absolutePath + "; bytes=" + target.length() + "; extraction=false")
+                    target
+                }
+                stagedIsoPath = staged.absolutePath
+            }
+            descriptor = opened
+            DiagnosticsLogger.record("MPV_DVD_FD", "opened=" + (opened != null) + "; iso=" + isoMode + "; dvdDevice=" + (stagedIsoPath ?: "fd"))
+        } catch (t: Throwable) {
+            runCatching { opened?.close() }
+            DiagnosticsLogger.record("MPV_DVD_STAGE_ERROR", t.stackTraceToString())
+            onError("Falha ao preparar a ISO: " + (t.message ?: t.javaClass.simpleName))
         }
-        DiagnosticsLogger.record("MPV_DVD_FD", "opened=" + (descriptor != null) + "; iso=" + isoMode + "; direct=true")
     }
 
-    DisposableEffect(uri, descriptor, surface, activity) {
+    DisposableEffect(uri, descriptor, stagedIsoPath, surface, activity) {
         val fd = descriptor
         val host = activity
-        if (fd == null || host == null) {
+        if (fd == null || host == null || (isoMode && stagedIsoPath == null)) {
             onDispose { }
         } else {
-            val path = "/proc/self/fd/" + fd.fd
+            val path = if (isoMode) stagedIsoPath!! else "/proc/self/fd/" + fd.fd
             // mpv has a native fd:// protocol; use the already-open SAF descriptor for VOB
             // so the demuxer gets a seekable stream without reopening a procfs symlink.
             val directFdInput = "fd://" + fd.fd
@@ -178,6 +229,7 @@ internal fun MpvDvdCinemaPlayer(
                 engine = null
                 runCatching { fd.close() }
                 if (descriptor === fd) descriptor = null
+                if (isoMode) stagedIsoPath?.let { runCatching { File(it).delete() } }
                 DiagnosticsLogger.record("MPV_DVD_RELEASE", "iso=" + isoMode)
             }
         }
