@@ -9,6 +9,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -22,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -135,7 +137,7 @@ internal fun MpvDvdCinemaPlayer(
                 override fun eventProperty(property: String, value: Double) {
                     main.post {
                         when (property) {
-                            "time-pos" -> position = value.toFloat().coerceAtLeast(0f)
+                            "time-pos" -> if (!scrubbing) position = value.toFloat().coerceAtLeast(0f)
                             "duration" -> duration = value.toFloat().coerceAtLeast(0f)
                         }
                     }
