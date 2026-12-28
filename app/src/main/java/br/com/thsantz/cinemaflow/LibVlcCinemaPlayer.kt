@@ -146,7 +146,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     MediaPlayer.Event.EncounteredError -> {
                         buffering = false
                         status = "Falha no mecanismo LibVLC"
-                        DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError; isoMode=$isoMode")
+                        DiagnosticsLogger.record("LIBVLC_ERROR", "uri=$uri; event=EncounteredError; isoMode=$isoMode; eventDetails=" + event.toString())
                         onError(if (isoMode) "O LibVLC não conseguiu montar este DVD ISO. A leitura direta ainda falhou; o diagnóstico foi registrado." else "O mecanismo alternativo também não conseguiu abrir este arquivo. Consulte o relatório de diagnóstico.")
                     }
                 }
@@ -188,14 +188,13 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
             )
 
             val media = if (isoMode) {
-                // dvdnav needs a device/path, not an FD-backed generic file demux.
-                // /proc/self/fd exposes the SAF descriptor without copying/extracting the ISO.
-                Media(libVlc, "dvdnav://$fdPath").apply {
-                    // Let dvdnav choose the first playable title. Forcing the menu can
-                    // fail on authored discs whose menu/navigation tables are unusual.
-                    addOption(":dvdnav-caching=1200")
-                    addOption(":file-caching=1200")
-                    addOption(":dvdnav-device=$fdPath")
+                // Use VLC's DVD MRL and the documented dvd-device option.
+                // /proc/self/fd keeps the SAF descriptor seekable without extraction.
+                Media(libVlc, "dvd://$fdPath").apply {
+                    addOption(":dvd-device=$fdPath")
+                    addOption(":dvdnav-caching=1500")
+                    addOption(":file-caching=1500")
+                    addOption(":no-dvdnav-menu")
                 }
             } else {
                 Media(libVlc, descriptor.fileDescriptor).apply {
