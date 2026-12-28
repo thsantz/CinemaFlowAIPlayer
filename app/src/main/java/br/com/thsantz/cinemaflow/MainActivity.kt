@@ -72,20 +72,17 @@ class MainActivity : ComponentActivity() {
         DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
-        // Request an HDR-capable window when the display advertises HDR10 or Dolby Vision.
-        // Dolby Vision Profile 8 is presented through its HDR10-compatible base layer.
+        // Leave color-mode selection to Android/MediaCodec per decoded stream.
+        // Forcing COLOR_MODE_HDR for every file can mis-handle SDR and some MKV
+        // HDR transfer paths; the decoder must signal HDR metadata on its surface.
         val hdrCaps = HdrDisplayCapabilities.read(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.colorMode = if (hdrCaps.hdr10Supported || hdrCaps.dolbyVisionSupported) {
-                ActivityInfo.COLOR_MODE_HDR
-            } else {
-                ActivityInfo.COLOR_MODE_DEFAULT
-            }
+            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
         }
         DiagnosticsLogger.record(
             "DISPLAY_MODE",
-            "windowColorMode=" + (if (hdrCaps.hdr10Supported || hdrCaps.dolbyVisionSupported) "HDR" else "DEFAULT") +
-                "; hdr10=" + hdrCaps.hdr10Supported + "; dolbyVision=" + hdrCaps.dolbyVisionSupported +
+            "windowColorMode=DEFAULT_AUTO; hdr10=" + hdrCaps.hdr10Supported +
+                "; dolbyVision=" + hdrCaps.dolbyVisionSupported +
                 "; wideColor=" + hdrCaps.wideColorGamut
         )
         setContent { CinemaFlowApp() }
