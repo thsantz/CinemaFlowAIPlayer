@@ -497,7 +497,7 @@ internal fun MpvDvdCinemaPlayer(
                                 val next = !dvdUpscaleEnabled
                                 val result = runCatching {
                                     if (next) {
-                                        mpv.command(arrayOf("vf", "add", "@dvd_upscale:scale=1920:1080:force_original_aspect_ratio=decrease:flags=bicubic"))
+                                        mpv.command(arrayOf("vf", "add", "@dvd_upscale:lavfi-scale=1920:1080:force_original_aspect_ratio=decrease:flags=bicubic"))
                                     } else {
                                         mpv.command(arrayOf("vf", "remove", "@dvd_upscale"))
                                     }
