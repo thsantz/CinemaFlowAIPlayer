@@ -349,7 +349,7 @@ private fun DvdPlaybackRouter(
     var backend by remember(uri) { mutableStateOf("MPV") }
     Box(Modifier.fillMaxSize()) {
         when (backend) {
-            "MPV" -> MpvDvdCinemaPlayer(uri, isIso, onBack) {
+            "MPV" -> MpvDvdCinemaPlayer(uri, isIso, onBack, onTestLibVlc = { backend = "LIBVLC" }) {
                 DiagnosticsLogger.record("DVD_BACKEND_FALLBACK", "mpv failed; switching to LibVLC; iso=" + isIso)
                 backend = "LIBVLC"
             }
@@ -376,46 +376,7 @@ private fun DvdPlaybackRouter(
                 onError = { backend = "MPV" }
             )
         }
-        Row(
-            Modifier.align(Alignment.BottomEnd).padding(bottom = 104.dp, end = 14.dp)
-                .background(Color(0xCC101827), RoundedCornerShape(14.dp))
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = {
-                if (isIso) {
-                    if (backend == "MPV") backend = "LIBVLC"
-                    else {
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "application/x-cd-image")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        runCatching {
-                            context.startActivity(Intent.createChooser(intent, "Abrir DVD ISO com"))
-                            DiagnosticsLogger.record("DVD_EXTERNAL_PLAYER", "chooser launched; format=ISO")
-                        }.onFailure { onError("Nenhum aplicativo externo aceitou abrir este ISO.") }
-                    }
-                } else if (backend == "MPV") backend = "LIBVLC"
-                else {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "video/*")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching { context.startActivity(Intent.createChooser(intent, "Abrir VOB com")) }
-                        .onFailure { onError("Nenhum aplicativo externo aceitou abrir este VOB.") }
-                }
-            }) {
-                Text(
-                    if (isIso) if (backend == "MPV") "TESTAR LIBVLC" else "OUTRO PLAYER"
-                    else when (backend) {
-                        "MPV" -> "TESTAR LIBVLC"
-                        "LIBVLC" -> "OUTRO PLAYER"
-                        else -> "OUTRO PLAYER"
-                    },
-                    color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold
-                )
-            }
-        }
+
     }
 }
 @Composable
