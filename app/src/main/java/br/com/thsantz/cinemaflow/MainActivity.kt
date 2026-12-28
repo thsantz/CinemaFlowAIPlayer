@@ -72,12 +72,22 @@ class MainActivity : ComponentActivity() {
         DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
-        // Keep the presentation in the platform's standard color mode.
-        // Do not explicitly request HDR/Dolby Vision output from the app window.
+        // Request an HDR-capable window when the display advertises HDR10 or Dolby Vision.
+        // Dolby Vision Profile 8 is presented through its HDR10-compatible base layer.
+        val hdrCaps = HdrDisplayCapabilities.read(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+            window.colorMode = if (hdrCaps.hdr10Supported || hdrCaps.dolbyVisionSupported) {
+                ActivityInfo.COLOR_MODE_HDR
+            } else {
+                ActivityInfo.COLOR_MODE_DEFAULT
+            }
         }
-        DiagnosticsLogger.record("DISPLAY_MODE", "windowColorMode=DEFAULT; hdrOutputNotRequested=true")
+        DiagnosticsLogger.record(
+            "DISPLAY_MODE",
+            "windowColorMode=" + if (hdrCaps.hdr10Supported || hdrCaps.dolbyVisionSupported) "HDR" else "DEFAULT" +
+                "; hdr10=" + hdrCaps.hdr10Supported + "; dolbyVision=" + hdrCaps.dolbyVisionSupported +
+                "; wideColor=" + hdrCaps.wideColorGamut
+        )
         setContent { CinemaFlowApp() }
     }
 
@@ -360,6 +370,7 @@ private fun CinemaPlayer(
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var stereoCompatibility by remember(uri) { mutableStateOf(true) }
+    var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -402,6 +413,13 @@ private fun CinemaPlayer(
         else params.setMaxAudioChannelCount(8)
         trackSelector.parameters = params.build()
         DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
+    }
+
+    LaunchedEffect(subtitlesDisabled) {
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesDisabled)
+            .build()
+        DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
     }
 
     val playback = remember(uri, trackSelector, dvdUpscaleHeight) {
@@ -920,6 +938,14 @@ private fun CinemaPlayer(
                         }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                             Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
                         }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = subtitlesDisabled,
+                            onCheckedChange = { subtitlesDisabled = it },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Desativar todas as legendas", color = Color.White, fontSize = 10.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
