@@ -46,6 +46,10 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
     var seekValue by remember(uri) { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Iniciando mecanismo de compatibilidade…") }
+    var audioTracks by remember(uri) { mutableStateOf<List<MediaPlayer.TrackDescription>>(emptyList()) }
+    var subtitleTracks by remember(uri) { mutableStateOf<List<MediaPlayer.TrackDescription>>(emptyList()) }
+    var audioMenu by remember { mutableStateOf(false) }
+    var subtitleMenu by remember { mutableStateOf(false) }
 
     val libVlc = remember(context) {
         LibVLC(context, arrayListOf("--no-video-title-show", "--file-caching=1000", "--network-caching=1500"))
@@ -71,6 +75,9 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
                         buffering = false
                         playing = true
                         status = "LibVLC ativo • decodificação de compatibilidade"
+                        audioTracks = runCatching { mediaPlayer.getAudioTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
+                        subtitleTracks = runCatching { mediaPlayer.getSpuTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
+                        DiagnosticsLogger.record("LIBVLC_TRACKS", "audio=${audioTracks.size}; subtitles=${subtitleTracks.size}")
                         DiagnosticsLogger.record("LIBVLC_STATE", "playing; uri=$uri")
                     }
                     MediaPlayer.Event.Paused -> {
@@ -157,7 +164,36 @@ internal fun LibVlcCinemaPlayer(uri: Uri, onBack: () -> Unit, onError: (String) 
                     Text("CINEMAFLOW • DVD / MPEG", color = Color(0xFF63E4F2), fontSize = 10.sp)
                     Text(status, color = Color(0xFFB7C4D6), fontSize = 9.sp)
                 }
-                Text("VLC", color = Color(0xFFFFA34D), fontSize = 11.sp)
+                Box {
+                    TextButton(onClick = { audioMenu = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        Text("ÁUDIO", color = Color.White, fontSize = 9.sp)
+                    }
+                    DropdownMenu(expanded = audioMenu, onDismissRequest = { audioMenu = false }) {
+                        if (audioTracks.isEmpty()) {
+                            DropdownMenuItem(text = { Text("Faixas não identificadas") }, onClick = { audioMenu = false })
+                        } else audioTracks.forEach { track ->
+                            DropdownMenuItem(
+                                text = { Text(track.name ?: "Faixa ${track.id}") },
+                                onClick = { mediaPlayer.setAudioTrack(track.id); audioMenu = false }
+                            )
+                        }
+                    }
+                }
+                Box {
+                    TextButton(onClick = { subtitleMenu = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
+                    }
+                    DropdownMenu(expanded = subtitleMenu, onDismissRequest = { subtitleMenu = false }) {
+                        DropdownMenuItem(text = { Text("Desativar legendas") },
+                            onClick = { mediaPlayer.setSpuTrack(-1); subtitleMenu = false })
+                        subtitleTracks.filter { it.id != -1 }.forEach { track ->
+                            DropdownMenuItem(
+                                text = { Text(track.name ?: "Legenda ${track.id}") },
+                                onClick = { mediaPlayer.setSpuTrack(track.id); subtitleMenu = false }
+                            )
+                        }
+                    }
+                }
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Color(0xE608101C)).padding(horizontal = 18.dp, vertical = 12.dp)) {
