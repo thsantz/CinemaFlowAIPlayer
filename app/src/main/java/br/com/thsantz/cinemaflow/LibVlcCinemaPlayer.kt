@@ -3,6 +3,7 @@ package br.com.thsantz.cinemaflow
 import android.net.Uri
 import android.media.MediaMetadataRetriever
 import android.os.Handler
+import android.widget.Toast
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -460,6 +462,30 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     IconButton(onClick = {
                         mediaPlayer.setTime((mediaPlayer.getTime() + 10_000L).coerceAtMost(durationMs))
                     }) { Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White) }
+                    IconButton(
+                        onClick = {
+                            val frameFile = File(context.cacheDir, "cinemaflow-frame-${System.currentTimeMillis()}.png")
+                            val captured = runCatching {
+                                mediaPlayer.takeSnapshot(frameFile.absolutePath, 0, 0)
+                            }.getOrDefault(false)
+                            if (captured) {
+                                saveFrameFileAsync(context, frameFile) { saved ->
+                                    Toast.makeText(
+                                        context,
+                                        if (saved) "Frame salvo em Imagens/CinemaFlow" else "Falha ao salvar o frame",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    DiagnosticsLogger.record("FRAME_CAPTURE", "backend=LibVLC; saved=$saved; iso=$isoMode")
+                                    frameFile.delete()
+                                }
+                            } else {
+                                Toast.makeText(context, "LibVLC não conseguiu capturar este frame", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
+                    }
                     Spacer(Modifier.weight(1f))
                     Text(formatLibVlcPlaybackTime(durationMs), color = Color(0xFFB7C4D6), fontSize = 11.sp)
                 }
