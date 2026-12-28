@@ -350,8 +350,6 @@ private fun CinemaPlayer(
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
     val deviceProfile = remember(context) { DeviceProfile.read(context) }
     val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
-    var exportStatus by remember { mutableStateOf("") }
-    var exportBusy by remember { mutableStateOf(false) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
@@ -433,21 +431,6 @@ private fun CinemaPlayer(
         builtPlayer.playWhenReady = resumeWhenReady
         builtPlayer.prepare()
         builtPlayer
-    }
-    val sdrOutputPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { outputUri ->
-        if (outputUri != null) {
-            player.pause()
-            exportBusy = true
-            HdrSdrExport.start(context, uri, outputUri,
-                onStatus = { exportStatus = it },
-                onFinished = { success, message ->
-                    exportBusy = false
-                    exportStatus = message
-                    DiagnosticsLogger.record("HDR_SDR_EXPORT_FINISHED", "success=$success; message=$message")
-                })
-        } else {
-            exportStatus = "Exportação cancelada."
-        }
     }
     LaunchedEffect(player) {
         while (true) {
@@ -541,12 +524,19 @@ private fun CinemaPlayer(
                 val audio = player.audioFormat
                 val transfer = video?.colorInfo?.colorTransfer
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
-                val isDolbyVisionP8 = codec.startsWith("dvhe.08") || codec.startsWith("dvh1.08")
+                val colorInfo = video?.colorInfo
                 val sourceHdr = when {
-                    isDolbyVisionP8 -> "Dolby Vision P8 → HDR10 • camada-base PQ"
-                    transfer == C.COLOR_TRANSFER_ST2084 -> "HDR10/PQ • ST 2084"
-                    transfer == C.COLOR_TRANSFER_HLG -> "HDR HLG"
-                    else -> "SDR"
+                    codec.startsWith("dvhe") || codec.startsWith("dvh1") -> {
+                        val profile = Regex("\\.(\\d{2})").find(codec)?.groupValues?.getOrNull(1)
+                        if (profile != null) "Dolby Vision • perfil $profile" else "Dolby Vision"
+                    }
+                    codec.contains("hdr10+") || codec.contains("smpte2094") -> "HDR10+ • metadados dinâmicos"
+                    transfer == C.COLOR_TRANSFER_ST2084 ->
+                        if (colorInfo?.hdrStaticInfo != null) "HDR10/PQ • ST 2084 • metadados estáticos"
+                        else "HDR PQ • ST 2084"
+                    transfer == C.COLOR_TRANSFER_HLG -> "HLG • Hybrid Log-Gamma"
+                    video == null -> "Aguardando identificação do vídeo"
+                    else -> "SDR • sem sinal HDR reconhecido"
                 }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
                     val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
@@ -880,16 +870,6 @@ private fun CinemaPlayer(
                     Text("Inventário do Android: AAC, MP3, FLAC, Opus, Vorbis, PCM, AC-3, E-AC-3/Atmos, DTS, DTS-HD, TrueHD e outros são verificados. Só aparecem os decodificadores realmente anunciados pelo aparelho; isso não garante todos os perfis ou canais.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
-                    Text("CONVERSÃO HDR / DOLBY VISION → SDR", color = Color(0xFFFFC36B),
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                    OutlinedButton(onClick = { sdrOutputPicker.launch("CinemaFlow_SDR.mp4") },
-                        enabled = !exportBusy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (exportBusy) "CONVERTENDO PARA SDR…" else "EXPORTAR CÓPIA EM SDR • MP4", fontSize = 9.sp)
-                    }
-                    if (exportStatus.isNotBlank()) {
-                        Text(exportStatus, color = if (exportBusy) Color(0xFFFFC36B) else Color(0xFF8DA6C2),
-                            fontSize = 8.sp, lineHeight = 11.sp)
-                    }
                     HorizontalDivider(color = Color(0x334D647E))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(
@@ -999,6 +979,19 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
                 if (video.averageBitrate > 0) append(" • ${video.averageBitrate / 1000} kb/s")
                 appendLine()
                 val color = video.colorInfo
+                val codecId = video.codecs?.lowercase(java.util.Locale.US).orEmpty()
+                val hdrType = when {
+                    codecId.startsWith("dvhe") || codecId.startsWith("dvh1") -> {
+                        val profile = Regex("\\.(\\d{2})").find(codecId)?.groupValues?.getOrNull(1)
+                        if (profile != null) "Dolby Vision • perfil $profile" else "Dolby Vision"
+                    }
+                    codecId.contains("hdr10+") || codecId.contains("smpte2094") -> "HDR10+ • metadados dinâmicos"
+                    color?.colorTransfer == C.COLOR_TRANSFER_ST2084 ->
+                        if (color.hdrStaticInfo != null) "HDR10/PQ • ST 2084" else "HDR PQ • ST 2084"
+                    color?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG • Hybrid Log-Gamma"
+                    else -> "SDR • sem sinal HDR reconhecido"
+                }
+                appendLine("Tipo de HDR: $hdrType")
                 append("Cor: ${if (color != null) "espaço=${color.colorSpace}, faixa=${color.colorRange}, transferência=${color.colorTransfer}" else "metadados não informados"}")
                 append(" • rotação=${video.rotationDegrees}°")
             }
