@@ -131,7 +131,14 @@ test -s "$PLAYER_SO" || { echo "JNI bridge build did not produce libplayer.so" >
 # Reuse only the proven Kotlin API/classes from the DVD-enabled AAR.
 mkdir -p "$WORK/base" "$WORK/aar"
 curl -fsSL --retry 3 "$BASE_AAR_URL" -o "$WORK/base/libmpv-release.aar"
-printf '%s  %s\n' "$BASE_AAR_SHA1" "$WORK/base/libmpv-release.aar" | sha1sum -c -
+python3 - "$WORK/base/libmpv-release.aar" "$BASE_AAR_SHA1" <<'PY'
+import hashlib, pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+if actual != sys.argv[2]:
+    raise SystemExit(f"Base AAR Git blob SHA-1 mismatch: {actual}")
+print(f"Base AAR Git blob SHA-1 verified: {actual}")
+PY
 unzip -q "$WORK/base/libmpv-release.aar" -d "$WORK/aar"
 JNI="$WORK/aar/jni/arm64-v8a"
 test -f "$JNI/libplayer.so" || { echo "Base AAR is missing libplayer.so" >&2; exit 1; }
