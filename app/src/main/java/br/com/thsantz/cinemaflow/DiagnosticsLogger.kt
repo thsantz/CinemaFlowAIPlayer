@@ -32,16 +32,23 @@ object DiagnosticsLogger {
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 runCatching {
                     val causeChain = generateSequence(error as Throwable?) { it.cause }
-                        .take(6)
+                        .take(10)
                         .joinToString(" <- ") { cause ->
                             "${cause.javaClass.name}: ${cause.message ?: "(sem mensagem)"}"
                         }
-                    val frames = error.stackTrace.take(14).joinToString(" <- ") {
-                        "${it.className}.${it.methodName}(${it.fileName ?: "?"}:${it.lineNumber})"
-                    }
+                    val stackWriter = StringWriter()
+                    error.printStackTrace(PrintWriter(stackWriter))
+                    val runtime = Runtime.getRuntime()
+                    val memory = runCatching {
+                        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                        android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                    }.getOrNull()
                     record(
                         "FATAL_CRASH",
-                        "thread=${thread.name}; cause=$causeChain; stack=$frames"
+                        "thread=${thread.name}; threadState=${thread.state}; cause=$causeChain; " +
+                            "runtimeUsedBytes=${runtime.totalMemory() - runtime.freeMemory()}; runtimeTotalBytes=${runtime.totalMemory()}; runtimeMaxBytes=${runtime.maxMemory()}; " +
+                            "systemAvailMemBytes=${memory?.availMem ?: -1L}; lowMemory=${memory?.lowMemory ?: false}; " +
+                            "fullStack=${stackWriter.toString().takeLast(22000)}"
                     )
                 }
                 previous?.uncaughtException(thread, error)
