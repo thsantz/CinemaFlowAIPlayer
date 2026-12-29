@@ -83,6 +83,8 @@ internal fun MpvDvdCinemaPlayer(
     var dvdBwdifEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeblockEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdDebandEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdSharpenEnabled by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
     var lastFpsDiagnosticAt by remember(uri) { mutableLongStateOf(0L) }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -152,7 +154,9 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("BWDIF 2X: indisponível nesta build (filtro ausente)")
             appendLine("Upscale: ${if (dvdUpscaleEnabled) "Lanczos no renderizador MPV • tamanho da superfície" else "Desativado"}")
             appendLine("Redução de ruído: ${if (dvdDenoiseEnabled) "HQDN3D • leve" else "Desativada"}")
-            appendLine("Redução de blocos: ${if (dvdDeblockEnabled) "FFmpeg deblock • weak • bloco 8" else "Desativada"}")
+            appendLine("Deband GPU: ${if (dvdDebandEnabled) "Ativado • 1 passagem • intensidade suave" else "Desativado"}")
+            appendLine("Nitidez GPU: ${if (dvdSharpenEnabled) "Ativada • 0,15" else "Desativada"}")
+            appendLine("Redução de blocos MPEG: indisponível nesta build (filtro FFmpeg ausente)")
             if (dvdUpscaleEnabled && width > 0 && height > 0) {
                 val factor = minOf(1920f / width, 1080f / height)
                 val outW = (width * factor).toInt()
@@ -333,9 +337,12 @@ internal fun MpvDvdCinemaPlayer(
                                     dvdBwdifEnabled = false
                                     dvdDenoiseEnabled = false
                                     dvdDeblockEnabled = false
+                                    dvdDebandEnabled = false
+                                    dvdSharpenEnabled = false
                                     dvdUpscaleEnabled = false
+                                    applyDvdNativePictureOptions(mpv, deband = false, sharpen = false)
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_FILTER_DEFAULTS", "yadif=false; bwdif=false; hqdn3d=false; deblock=false; upscale=false")
+                                    DiagnosticsLogger.record("DVD_FILTER_DEFAULTS", "yadif=false; bwdif=false; hqdn3d=false; deblock=false; deband=false; sharpen=false; upscale=false")
                                 }
                                 DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
                             }
@@ -362,6 +369,13 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("vo", "gpu")
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
+                        // GPU-native MPV post-processing; keep every optional effect OFF by default.
+                        mpv.setOptionString("deband", "no")
+                        mpv.setOptionString("deband-iterations", "1")
+                        mpv.setOptionString("deband-threshold", "32")
+                        mpv.setOptionString("deband-range", "12")
+                        mpv.setOptionString("deband-grain", "8")
+                        mpv.setOptionString("sharpen", "0")
                         // Diagnose black DVD video: force software MPEG-2 decode and use
                         // mpv's native deinterlace switch instead of the lavfi vf chain.
                         // This avoids a failing MediaCodec-copy/lavfi path on some Android GPUs.
@@ -595,6 +609,52 @@ internal fun MpvDvdCinemaPlayer(
                     TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
                         enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdDebandEnabled
+                                val result = applyDvdNativePictureOptions(mpv, deband = next, sharpen = dvdSharpenEnabled)
+                                if (result.isSuccess) {
+                                    dvdDebandEnabled = next
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DEBAND", "enabled=$next; backend=mpv-gpu; iterations=1; threshold=32; range=12; grain=8")
+                                } else {
+                                    Toast.makeText(context, "MPV recusou o Deband GPU", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DEBAND_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdDebandEnabled) "DEBAND: ON" else "DEBAND",
+                            color = if (dvdDebandEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdSharpenEnabled
+                                val result = applyDvdNativePictureOptions(mpv, deband = dvdDebandEnabled, sharpen = next)
+                                if (result.isSuccess) {
+                                    dvdSharpenEnabled = next
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_SHARPEN", "enabled=$next; backend=mpv-gpu; value=${if (next) "0.15" else "0"}")
+                                } else {
+                                    Toast.makeText(context, "MPV recusou a nitidez GPU", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_SHARPEN_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdSharpenEnabled) "NITIDEZ: ON" else "NITIDEZ",
+                            color = if (dvdSharpenEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     TextButton(
@@ -943,6 +1003,20 @@ private fun applyDvdVideoFilters(
     chain
 }
 
+
+private fun applyDvdNativePictureOptions(
+    mpv: MPVLib,
+    deband: Boolean,
+    sharpen: Boolean
+): Result<Unit> = runCatching {
+    // These are renderer options (vo=gpu), not FFmpeg/libavfilter entries.
+    mpv.setPropertyString("deband", if (deband) "yes" else "no")
+    mpv.setPropertyString("sharpen", if (sharpen) "0.15" else "0")
+    DiagnosticsLogger.record(
+        "DVD_GPU_PICTURE_OPTIONS",
+        "deband=$deband; sharpen=$sharpen; sharpenValue=${if (sharpen) "0.15" else "0"}; renderer=vo-gpu"
+    )
+}
 
 private fun formatDvdTime(seconds: Float): String {
     val total = seconds.toInt().coerceAtLeast(0)
