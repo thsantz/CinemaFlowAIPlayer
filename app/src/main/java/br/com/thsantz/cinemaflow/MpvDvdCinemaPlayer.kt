@@ -521,17 +521,19 @@ internal fun MpvDvdCinemaPlayer(
                             val mpv = engine
                             if (mpv != null) {
                                 val next = !dvdDeinterlaceEnabled
-                                val result = runCatching {
-                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
-                                    else mpv.command(arrayOf("vf", "remove", "@dvd_yadif"))
-                                }
+                                val result = applyDvdVideoFilters(
+                                    mpv, yadif = next, bwdif = false,
+                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
+                                    upscale = dvdUpscaleEnabled
+                                )
                                 if (result.isSuccess) {
                                     dvdDeinterlaceEnabled = next
+                                    dvdBwdifEnabled = false
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=$next; filter=yadif; mode=send_frame; cadence=original")
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "property=vf; applied=$next; filter=yadif; mode=send_frame; cadence=original")
                                 } else {
-                                    Toast.makeText(context, "Não foi possível alterar o desentrelaçamento", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                    Toast.makeText(context, "MPV recusou o filtro YADIF", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
                                 }
                             }
                         },
@@ -547,20 +549,19 @@ internal fun MpvDvdCinemaPlayer(
                             val mpv = engine
                             if (mpv != null) {
                                 val next = !dvdBwdifEnabled
-                                val result = runCatching {
-                                    if (next) {
-                                        runCatching { mpv.command(arrayOf("vf", "remove", "@dvd_yadif")) }
-                                        mpv.command(arrayOf("vf", "add", "@dvd_bwdif:lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]"))
-                                    } else mpv.command(arrayOf("vf", "remove", "@dvd_bwdif"))
-                                }
+                                val result = applyDvdVideoFilters(
+                                    mpv, yadif = false, bwdif = next,
+                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
+                                    upscale = dvdUpscaleEnabled
+                                )
                                 if (result.isSuccess) {
                                     dvdBwdifEnabled = next
-                                    if (next) dvdDeinterlaceEnabled = false
+                                    dvdDeinterlaceEnabled = false
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=$next; filter=bwdif; mode=send_field; cadence=doubled")
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "property=vf; applied=$next; filter=bwdif; mode=send_field; cadence=doubled")
                                 } else {
-                                    Toast.makeText(context, "Não foi possível aplicar BWDIF", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_BWDIF_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                    Toast.makeText(context, "MPV recusou o filtro BWDIF", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_BWDIF_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
                                 }
                             }
                         },
@@ -576,17 +577,17 @@ internal fun MpvDvdCinemaPlayer(
                             val mpv = engine
                             if (mpv != null) {
                                 val next = !dvdDenoiseEnabled
-                                val result = runCatching {
-                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_denoise:lavfi=[hqdn3d=1.5:1.5:6:6]"))
-                                    else mpv.command(arrayOf("vf", "remove", "@dvd_denoise"))
-                                }
+                                val result = applyDvdVideoFilters(
+                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
+                                    denoise = next, deblock = dvdDeblockEnabled, upscale = dvdUpscaleEnabled
+                                )
                                 if (result.isSuccess) {
                                     dvdDenoiseEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DENOISE", "enabled=$next; filter=hqdn3d; lumaSpatial=1.5; chromaSpatial=1.5; temporal=6")
+                                    DiagnosticsLogger.record("DVD_DENOISE", "property=vf; applied=$next; filter=hqdn3d")
                                 } else {
-                                    Toast.makeText(context, "Não foi possível aplicar a redução de ruído", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                    Toast.makeText(context, "MPV recusou HQDN3D", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
                                 }
                             }
                         },
@@ -602,17 +603,17 @@ internal fun MpvDvdCinemaPlayer(
                             val mpv = engine
                             if (mpv != null) {
                                 val next = !dvdDeblockEnabled
-                                val result = runCatching {
-                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_deblock:lavfi=[deblock=filter=weak:block=8]"))
-                                    else mpv.command(arrayOf("vf", "remove", "@dvd_deblock"))
-                                }
+                                val result = applyDvdVideoFilters(
+                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
+                                    denoise = dvdDenoiseEnabled, deblock = next, upscale = dvdUpscaleEnabled
+                                )
                                 if (result.isSuccess) {
                                     dvdDeblockEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEBLOCK", "enabled=$next; filter=deblock; mode=weak; block=8")
+                                    DiagnosticsLogger.record("DVD_DEBLOCK", "property=vf; applied=$next; filter=deblock")
                                 } else {
-                                    Toast.makeText(context, "Não foi possível aplicar a redução de blocos", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DEBLOCK_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                    Toast.makeText(context, "MPV recusou o filtro deblock", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DEBLOCK_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
                                 }
                             }
                         },
@@ -628,21 +629,17 @@ internal fun MpvDvdCinemaPlayer(
                             val mpv = engine
                             if (mpv != null) {
                                 val next = !dvdUpscaleEnabled
-                                val result = runCatching {
-                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_upscale:lavfi=[scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos]"))
-                                    else mpv.command(arrayOf("vf", "remove", "@dvd_upscale"))
-                                }
+                                val result = applyDvdVideoFilters(
+                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
+                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled, upscale = next
+                                )
                                 if (result.isSuccess) {
                                     dvdUpscaleEnabled = next
                                     refreshVideoInfo(mpv)
-                                    val vfCount = mpv.getPropertyInt("vf/count") ?: -1
-                                    val firstFilter = mpv.getPropertyString("vf/0/name") ?: "não informado"
-                                    val firstLabel = mpv.getPropertyString("vf/0/label") ?: "sem rótulo"
-                                    val firstParams = mpv.getPropertyString("vf/0/params") ?: "sem parâmetros"
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "requested=$next; target=1920x1080; algorithm=lanczos; vfCount=$vfCount; firstName=$firstFilter; firstLabel=$firstLabel; firstParams=$firstParams")
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "property=vf; applied=$next; target=1920x1080; algorithm=lanczos")
                                 } else {
-                                    Toast.makeText(context, "Não foi possível aplicar o upscale", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                    Toast.makeText(context, "MPV recusou o upscale Lanczos", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
                                 }
                             }
                         },
@@ -850,6 +847,36 @@ internal fun MpvDvdCinemaPlayer(
 }
 
 private data class MpvTrackInfo(val id: Int, val label: String, val selected: Boolean)
+
+
+/**
+ * Rebuild MPV's live video-filter property as one deterministic chain.
+ * The PEK-TV MPV wrapper uses setPropertyString("af", ...) for live filter
+ * updates; the same native property mechanism is used here for "vf".
+ */
+private fun applyDvdVideoFilters(
+    mpv: MPVLib,
+    yadif: Boolean,
+    bwdif: Boolean,
+    denoise: Boolean,
+    deblock: Boolean,
+    upscale: Boolean
+): Result<Unit> = runCatching {
+    require(!(yadif && bwdif)) { "YADIF e BWDIF são mutuamente exclusivos" }
+    val filters = buildList {
+        if (yadif) add("lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]")
+        if (bwdif) add("lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
+        if (denoise) add("lavfi=[hqdn3d=1.5:1.5:6:6]")
+        if (deblock) add("lavfi=[deblock=filter=weak:block=8]")
+        if (upscale) add("lavfi=[scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos]")
+    }
+    val chain = filters.joinToString(",")
+    // Empty string clears all optional filters. State is updated by the caller
+    // only after MPVLib's property setter returns without throwing.
+    mpv.setPropertyString("vf", chain)
+    DiagnosticsLogger.record("DVD_FILTER_CHAIN", "property=vf; filters=${filters.joinToString("|").ifBlank { "none" }}; length=${chain.length}")
+}
+
 
 private fun formatDvdTime(seconds: Float): String {
     val total = seconds.toInt().coerceAtLeast(0)
