@@ -148,9 +148,9 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("Canais: $channels • Amostragem: $sampleRate Hz")
             appendLine()
             appendLine("PROCESSAMENTO DVD")
-            appendLine("Desentrelaçamento: ${if (dvdDeinterlaceEnabled) "YADIF • send_frame (cadência original)" else "Desativado"}")
-            appendLine("BWDIF com duplicação: ${if (dvdBwdifEnabled) "Ativo • send_field" else "Desativado"}")
-            appendLine("Upscale: ${if (dvdUpscaleEnabled) "1920 × 1080 • Lanczos" else "Desativado"}")
+            appendLine("Desentrelaçamento YADIF: indisponível nesta build (filtro ausente)")
+            appendLine("BWDIF 2X: indisponível nesta build (filtro ausente)")
+            appendLine("Upscale: ${if (dvdUpscaleEnabled) "Lanczos no renderizador MPV • tamanho da superfície" else "Desativado"}")
             appendLine("Redução de ruído: ${if (dvdDenoiseEnabled) "HQDN3D • leve" else "Desativada"}")
             appendLine("Redução de blocos: ${if (dvdDeblockEnabled) "FFmpeg deblock • weak • bloco 8" else "Desativada"}")
             if (dvdUpscaleEnabled && width > 0 && height > 0) {
@@ -919,12 +919,16 @@ private fun applyDvdVideoFilters(
 ): Result<String> = runCatching {
     require(!(yadif && bwdif)) { "YADIF e BWDIF são mutuamente exclusivos" }
     val filters = buildList {
-        if (yadif) add("lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]")
-        if (bwdif) add("lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
+        // This pinned libmpv AAR does not contain FFmpeg yadif/bwdif.
+        // Do not poison the whole filter graph with unavailable deinterlacers.
         if (denoise) add("lavfi=[hqdn3d=1.5:1.5:6:6]")
         if (deblock) add("lavfi=[deblock=filter=weak:block=8]")
-        if (upscale) add("lavfi=[scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos]")
     }
+    if (yadif || bwdif) {
+        DiagnosticsLogger.record("DVD_DEINTERLACE_UNAVAILABLE", "requestedYadif=$yadif; requestedBwdif=$bwdif; reason=FFmpeg filters missing in bundled libmpv")
+    }
+    // Use MPV's renderer scaler; this does not depend on FFmpeg's lavfi scale filter.
+    mpv.setPropertyString("scale", if (upscale) "lanczos" else "spline36")
     val chain = filters.joinToString(",")
     // MPV's vf is an object-list property (MPV_FORMAT_NODE), not a string.
     // The wrapper's getPropertyString("vf") always requests MPV_FORMAT_STRING,
@@ -934,7 +938,7 @@ private fun applyDvdVideoFilters(
     mpv.command(arrayOf("vf", "set", chain))
     DiagnosticsLogger.record(
         "DVD_FILTER_COMMAND",
-        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
+        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) "lanczos" else "spline36"}; deinterlaceUnavailable=${yadif || bwdif}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
     )
     chain
 }
