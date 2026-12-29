@@ -81,7 +81,7 @@ internal fun MpvDvdCinemaPlayer(
     var showDvdFiltersMenu by remember { mutableStateOf(false) }
     var upscaleAlgorithmMenu by remember { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
-    var dvdUpscaleMode by remember(uri) { mutableStateOf("lanczos") }
+    var dvdUpscaleMode by remember(uri) { mutableStateOf("ewa_lanczossharp") }
     var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(false) }
     var dvdBwdifEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
@@ -341,6 +341,8 @@ internal fun MpvDvdCinemaPlayer(
                                     dvdDebandEnabled = false
                                     dvdSharpenEnabled = false
                                     dvdUpscaleEnabled = false
+                                    dvdMenuActive = false
+                                    applyDvdVideoFilters(mpv, false, false, false, false, false, dvdUpscaleMode)
                                     applyDvdNativePictureOptions(mpv, deband = false, sharpen = false)
                                     refreshVideoInfo(mpv)
                                     DiagnosticsLogger.record("DVD_FILTER_DEFAULTS", "yadif=false; bwdif=false; hqdn3d=false; deblock=false; deband=false; sharpen=false; upscale=false")
@@ -368,6 +370,7 @@ internal fun MpvDvdCinemaPlayer(
                     try {
                         val mpv = MPVLib.create(host) ?: error("MPVLib.create retornou null")
                         mpv.setOptionString("vo", "gpu")
+                        mpv.setOptionString("disc-menu", "yes")
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
                         // GPU-native MPV post-processing; keep every optional effect OFF by default.
@@ -477,8 +480,19 @@ internal fun MpvDvdCinemaPlayer(
         // This Compose hit target is above the video and below the control panels,
         // so taps on buttons remain clickable while taps on the picture can select a DVD item.
         Box(
-            Modifier.fillMaxSize().pointerInput(controls) {
-                detectTapGestures { controls = true }
+            Modifier.fillMaxSize().pointerInput(controls, loaded, dvdMenuActive, isoMode) {
+                detectTapGestures { offset ->
+                    controls = true
+                    if (loaded && isoMode && dvdMenuActive) {
+                        val x = (offset.x / size.width).coerceIn(0f, 1f)
+                        val y = (offset.y / size.height).coerceIn(0f, 1f)
+                        val nx = String.format(Locale.US, "%.5f", x)
+                        val ny = String.format(Locale.US, "%.5f", y)
+                        runCatching { engine?.command(arrayOf("discnav", "mouse-click", nx, ny)) }
+                            .onSuccess { DiagnosticsLogger.record("DVD_TOUCH_NAV", "action=mouse-click;x=$nx;y=$ny") }
+                            .onFailure { DiagnosticsLogger.record("DVD_TOUCH_NAV_ERROR", it.message ?: "mouse-click failed") }
+                    }
+                }
             }
         )
         if (!loaded) CircularProgressIndicator(
@@ -527,6 +541,20 @@ internal fun MpvDvdCinemaPlayer(
                         }
                         IconButton(onClick = { engine?.command(arrayOf("seek", "10", "relative")) }, enabled = loaded, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
+                        }
+                        if (isoMode) {
+                            TextButton(
+                                onClick = {
+                                    runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
+                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=title-menu;sent=true") }
+                                        .onFailure { DiagnosticsLogger.record("DVD_MENU_COMMAND_ERROR", it.message ?: "title-menu failed") }
+                                },
+                                enabled = loaded,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("MENU DO DISCO", color = if (dvdMenuActive) Color(0xFF63E4F2) else Color.White,
+                                    fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
