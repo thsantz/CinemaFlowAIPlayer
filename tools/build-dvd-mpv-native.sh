@@ -20,6 +20,20 @@ git -C "$WORK/mpv-android" checkout --detach "$MPV_ANDROID_COMMIT"
 
 MPV_ROOT="$WORK/mpv-android"
 cd "$MPV_ROOT/buildscripts"
+
+# GitLab's archive endpoint intermittently serves a non-gzip challenge/error
+# page to CI. Use the matching immutable GitHub tag archive for Fontconfig.
+python3 - <<'PY'
+from pathlib import Path
+p = Path("include/download-deps.sh")
+s = p.read_text()
+old = "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/archive/${v_fontconfig}/fontconfig-${v_fontconfig}.tar.gz"
+new = "https://github.com/fontconfig/fontconfig/archive/refs/tags/${v_fontconfig}.tar.gz"
+if old not in s:
+    raise SystemExit("Could not locate pinned Fontconfig archive URL")
+p.write_text(s.replace(old, new, 1))
+PY
+
 IN_CI=1 ./download.sh
 
 # Pin the native stack to the upstream mpv-android 2026-09 release set.
