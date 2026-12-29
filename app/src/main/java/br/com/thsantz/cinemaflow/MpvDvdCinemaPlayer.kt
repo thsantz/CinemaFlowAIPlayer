@@ -470,7 +470,7 @@ internal fun MpvDvdCinemaPlayer(
                         val y = (offset.y / size.height).coerceIn(0f, 1f)
                         val xs = String.format(Locale.US, "%.4f", x)
                         val ys = String.format(Locale.US, "%.4f", y)
-                        runCatching { engine?.command(arrayOf("discnav", "mouse-click", xs, ys)) }
+                        runCatching { error("DVD menu navigation unsupported by bundled libmpv") }
                             .onSuccess { DiagnosticsLogger.record("DVD_TOUCH_NAV", "action=mouse-click;x=$xs;y=$ys") }
                             .onFailure { DiagnosticsLogger.record("DVD_TOUCH_NAV_ERROR", it.stackTraceToString()) }
                     }
@@ -544,7 +544,7 @@ internal fun MpvDvdCinemaPlayer(
                                         status = "Falha ao abrir menu do DVD"
                                     }
                             },
-                            enabled = loaded,
+                            enabled = false,
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF123746), contentColor = Color(0xFF63E4F2))
                         ) {
@@ -564,7 +564,7 @@ internal fun MpvDvdCinemaPlayer(
                                         status = "Falha ao abrir menu de títulos"
                                     }
                             },
-                            enabled = loaded,
+                            enabled = false,
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                         ) { Text("TÍTULOS NÃO SUPORTADOS", fontWeight = FontWeight.Bold, fontSize = 10.sp) }
