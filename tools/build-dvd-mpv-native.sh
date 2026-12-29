@@ -150,6 +150,21 @@ done
 cp "$PLAYER_SO" "$JNI/libplayer.so"
 cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
 
+# Android packages expose unversioned .so names; normalize ELF SONAMEs and
+# every internal DT_NEEDED reference so no dependency expects a .so.N file.
+for so in "$JNI"/*.so; do
+  old_soname="$(patchelf --print-soname "$so" 2>/dev/null || true)"
+  case "$old_soname" in
+    *.so.*)
+      new_soname="\${old_soname%%.so.*}.so"
+      patchelf --set-soname "$new_soname" "$so"
+      for consumer in "$JNI"/*.so; do
+        patchelf --replace-needed "$old_soname" "$new_soname" "$consumer" 2>/dev/null || true
+      done
+      ;;
+  esac
+done
+
 for lib in libmpv.so libavfilter.so libavcodec.so libavformat.so libavutil.so libswscale.so libswresample.so libdvdnav.so libdvdread.so libdvdcss.so libplayer.so libc++_shared.so; do
   test -s "$JNI/$lib" || { echo "AAR is missing $lib" >&2; exit 1; }
 done
