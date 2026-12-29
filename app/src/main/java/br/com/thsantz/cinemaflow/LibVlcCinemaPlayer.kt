@@ -150,6 +150,27 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     DisposableEffect(mediaPlayer) {
         val listener = MediaPlayer.EventListener { event ->
             mainHandler.post {
+                val eventName = when (event.type) {
+                    MediaPlayer.Event.Opening -> "Opening"
+                    MediaPlayer.Event.Buffering -> "Buffering"
+                    MediaPlayer.Event.Playing -> "Playing"
+                    MediaPlayer.Event.Paused -> "Paused"
+                    MediaPlayer.Event.Stopped -> "Stopped"
+                    MediaPlayer.Event.EndReached -> "EndReached"
+                    MediaPlayer.Event.EncounteredError -> "EncounteredError"
+                    MediaPlayer.Event.TimeChanged -> "TimeChanged"
+                    MediaPlayer.Event.PositionChanged -> "PositionChanged"
+                    MediaPlayer.Event.LengthChanged -> "LengthChanged"
+                    MediaPlayer.Event.Vout -> "Vout"
+                    else -> "Event${event.type}"
+                }
+                if (event.type != MediaPlayer.Event.TimeChanged && event.type != MediaPlayer.Event.PositionChanged &&
+                    event.type != MediaPlayer.Event.Buffering) {
+                    DiagnosticsLogger.record(
+                        "LIBVLC_EVENT",
+                        "event=$eventName; code=${event.type}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}; lengthMs=${runCatching { mediaPlayer.getLength() }.getOrDefault(-1L)}; title=${runCatching { mediaPlayer.title }.getOrDefault(-1)}; chapter=${runCatching { mediaPlayer.chapter }.getOrDefault(-1)}; thread=${Thread.currentThread().name}"
+                    )
+                }
                 when (event.type) {
                     MediaPlayer.Event.Opening -> {
                         buffering = true
@@ -172,9 +193,16 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                         audioTracks = runCatching { mediaPlayer.getAudioTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
                         subtitleTracks = runCatching { mediaPlayer.getSpuTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
                         if (isoMode) {
-                            val titles = runCatching { mediaPlayer.getTitles()?.toList() ?: emptyList() }.getOrDefault(emptyList())
+                            val titleProbeStart = android.os.SystemClock.elapsedRealtime()
+                            DiagnosticsLogger.record("DVD_TITLE_PROBE", "phase=before_get_titles; thread=${Thread.currentThread().name}")
+                            val titles = runCatching { mediaPlayer.getTitles()?.toList() ?: emptyList() }
+                                .onFailure { DiagnosticsLogger.record("DVD_TITLE_PROBE_ERROR", "phase=getTitles; type=${it.javaClass.name}; message=${it.message}") }
+                                .getOrDefault(emptyList())
                             dvdMenuTitleIndex = titles.indexOfFirst { it.isMenu() }
-                            DiagnosticsLogger.record("LIBVLC_DVD_TITLES", "count=${titles.size}; menuTitleIndex=$dvdMenuTitleIndex; titles=${titles.mapIndexed { index, title -> "$index:${title.name}:menu=${title.isMenu()}:interactive=${title.isInteractive()}" }}")
+                            DiagnosticsLogger.record(
+                                "LIBVLC_DVD_TITLES",
+                                "count=${titles.size}; menuTitleIndex=$dvdMenuTitleIndex; elapsedMs=${android.os.SystemClock.elapsedRealtime() - titleProbeStart}; titles=${titles.mapIndexed { index, title -> "$index:${title.name}:durationMs=${title.duration}:menu=${title.isMenu()}:interactive=${title.isInteractive()}" }}"
+                            )
                         }
                         DiagnosticsLogger.record("LIBVLC_TRACKS", "audio=${audioTracks.size}; subtitles=${subtitleTracks.size}")
                         DiagnosticsLogger.record("LIBVLC_STATE", "playing; uri=$uri")
@@ -519,35 +547,41 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(onClick = {
-                            val titles = runCatching { mediaPlayer.getTitles()?.toList() ?: emptyList() }.getOrDefault(emptyList())
-                            val menuIndex = titles.indexOfFirst { it.isMenu() }
-                            dvdMenuTitleIndex = menuIndex
-                            if (menuIndex >= 0) {
-                                runCatching {
-                                    mediaPlayer.setTitle(menuIndex)
-                                    DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "titleIndex=$menuIndex; action=setTitle")
-                                    mainHandler.postDelayed({
-                                        runCatching {
-                                            val chapters = mediaPlayer.getChapters(menuIndex)?.toList().orEmpty()
-                                            val rootChapter = chapters.indexOfFirst { it.name.equals("Root", ignoreCase = true) }
-                                                .takeIf { it >= 0 }
-                                                ?: 1.takeIf { chapters.size > 1 }
-                                            DiagnosticsLogger.record(
-                                                "LIBVLC_DVD_MENU_CHAPTERS",
-                                                "titleIndex=$menuIndex; chapters=${chapters.mapIndexed { index, chapter -> "$index:${chapter.name}" }}; rootChapter=${rootChapter ?: -1}"
-                                            )
-                                            if (rootChapter != null) mediaPlayer.setChapter(rootChapter)
-                                        }.onFailure {
-                                            DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU_ERROR", "chapterSelect=${it.message}")
-                                        }
-                                    }, 400L)
-                                }.onFailure {
-                                    Toast.makeText(context, "Não foi possível abrir o menu principal do DVD.", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU_ERROR", "setTitle=${it.message}")
-                                }
+                            val startedAt = android.os.SystemClock.elapsedRealtime()
+                            DiagnosticsLogger.record(
+                                "DVD_MENU_REQUEST",
+                                "phase=button_pressed; backend=LibVLC; iso=$isoMode; cachedMenuTitleIndex=$dvdMenuTitleIndex; thread=${Thread.currentThread().name}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}"
+                            )
+                            val menuIndex = dvdMenuTitleIndex
+                            if (menuIndex < 0) {
+                                DiagnosticsLogger.record("DVD_MENU_ABORT", "reason=no_cached_menu_title; noNativeCall=true")
+                                Toast.makeText(context, "O LibVLC não identificou um título de menu neste DVD.", Toast.LENGTH_SHORT).show()
                             } else {
-                                Toast.makeText(context, "Este DVD não disponibilizou um título de menu ao LibVLC.", Toast.LENGTH_SHORT).show()
-                                DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "menuTitleNotFound; titleCount=${titles.size}")
+                                // Keep this operation deliberately minimal: the old code called
+                                // setTitle(), then getChapters(), then setChapter() in quick succession.
+                                // Some DVD navigation stacks crash in that second native transition.
+                                DiagnosticsLogger.record("DVD_MENU_REQUEST", "phase=before_set_title; titleIndex=$menuIndex; elapsedMs=0")
+                                try {
+                                    mediaPlayer.setTitle(menuIndex)
+                                    DiagnosticsLogger.record(
+                                        "DVD_MENU_REQUEST",
+                                        "phase=set_title_returned; titleIndex=$menuIndex; elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}; currentTitle=${runCatching { mediaPlayer.title }.getOrDefault(-1)}; currentChapter=${runCatching { mediaPlayer.chapter }.getOrDefault(-1)}"
+                                    )
+                                    status = "Solicitação de menu enviada • aguardando DVD"
+                                    mainHandler.postDelayed({
+                                        DiagnosticsLogger.record(
+                                            "DVD_MENU_REQUEST",
+                                            "phase=post_transition_probe; titleIndex=$menuIndex; elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}; currentTitle=${runCatching { mediaPlayer.title }.getOrDefault(-1)}; currentChapter=${runCatching { mediaPlayer.chapter }.getOrDefault(-1)}"
+                                        )
+                                        status = "Menu DVD • LibVLC"
+                                    }, 900L)
+                                } catch (t: Throwable) {
+                                    DiagnosticsLogger.record(
+                                        "DVD_MENU_EXCEPTION",
+                                        "phase=set_title; type=${t.javaClass.name}; message=${t.message}; stack=${t.stackTrace.take(10).joinToString(" <- ")}"
+                                    )
+                                    Toast.makeText(context, "Falha ao solicitar o menu do DVD. Diagnóstico registrado.", Toast.LENGTH_LONG).show()
+                                }
                             }
                         }) { Text("MENU PRINCIPAL", color = Color(0xFF63E4F2), fontSize = 10.sp) }
                         TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Up, "UP") }) { Text("↑", color = Color.White, fontSize = 18.sp) }
