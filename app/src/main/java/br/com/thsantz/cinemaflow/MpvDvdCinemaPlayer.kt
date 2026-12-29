@@ -920,10 +920,14 @@ private fun applyDvdVideoFilters(
     // so reading it back as text is invalid. Use the documented vf command.
     // The native wrapper does not expose mpv_command's return code; native
     // warnings/errors are captured by MPVLib.LogObserver and stored in diagnostics.
-    mpv.command(arrayOf("vf", "set", chain))
+    if (filters.isEmpty()) {
+        mpv.command(arrayOf("vf", "clr"))
+    } else {
+        mpv.command(arrayOf("vf", "set", chain))
+    }
     DiagnosticsLogger.record(
         "DVD_FILTER_COMMAND",
-        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) upscaleMode else "spline36"}; deinterlace=${if (bwdif) "bwdif-2x" else if (yadif) "yadif-2x" else "off"}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
+        "method=${if (filters.isEmpty()) "vf-clr" else "vf-set"}; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) upscaleMode else "lanczos"}; deinterlace=${if (bwdif) "bwdif-2x" else if (yadif) "yadif-2x" else "off"}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
     )
     chain
 }
