@@ -12,7 +12,11 @@ plugins {
 // published AAR. Verify the Git blob SHA-1 before allowing it into the build.
 val dvdMpvAar = layout.buildDirectory.file("third-party/libmpv-release.aar")
 val downloadDvdMpvAar by tasks.registering {
-    outputs.file(dvdMpvAar)
+    // The native CI step creates this AAR and its checksum immediately before Gradle.
+    // Never restore this generated binary from Gradle build cache: the checksum sidecar
+    // is part of the same artifact and must always describe the exact AAR on disk.
+    outputs.cacheIf { false }
+    outputs.files(dvdMpvAar, dvdMpvAar.map { it.asFile.resolveSibling("libmpv-release.aar.sha256") })
     doLast {
         val target = dvdMpvAar.get().asFile
         if (!target.exists()) {
