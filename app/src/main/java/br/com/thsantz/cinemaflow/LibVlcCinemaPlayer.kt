@@ -66,6 +66,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
     var selectedAspect by remember(uri) { mutableStateOf("Original") }
+    var dvdMenuTitleIndex by remember(uri) { mutableIntStateOf(-1) }
 
     LaunchedEffect(controlsVisible) {
         if (controlsVisible) {
@@ -157,6 +158,11 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                         status = "LibVLC ativo • decodificação alternativa"
                         audioTracks = runCatching { mediaPlayer.getAudioTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
                         subtitleTracks = runCatching { mediaPlayer.getSpuTracks()?.toList() ?: emptyList() }.getOrDefault(emptyList())
+                        if (isoMode) {
+                            val titles = runCatching { mediaPlayer.getTitles()?.toList() ?: emptyList() }.getOrDefault(emptyList())
+                            dvdMenuTitleIndex = titles.indexOfFirst { it.isMenu() }
+                            DiagnosticsLogger.record("LIBVLC_DVD_TITLES", "count=${titles.size}; menuTitleIndex=$dvdMenuTitleIndex; titles=${titles.mapIndexed { index, title -> "$index:${title.name}:menu=${title.isMenu()}:interactive=${title.isInteractive()}" }}")
+                        }
                         DiagnosticsLogger.record("LIBVLC_TRACKS", "audio=${audioTracks.size}; subtitles=${subtitleTracks.size}")
                         DiagnosticsLogger.record("LIBVLC_STATE", "playing; uri=$uri")
                     }
@@ -361,8 +367,15 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        detectTapGestures { controlsVisible = true }
+    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(isoMode, controlsVisible) {
+        // In DVD navigation mode, a tap on the picture activates the highlighted item.
+        // The Compose controls remain separate clickable children above the video.
+        detectTapGestures {
+            if (isoMode && controlsVisible) {
+                runCatching { mediaPlayer.navigate(MediaPlayer.Navigate.Activate) }
+                    .onFailure { DiagnosticsLogger.record("LIBVLC_DVD_NAV_ERROR", "activate=${it.message}") }
+            } else controlsVisible = true
+        }
     }) {
         AndroidView(
             factory = { viewContext -> VLCVideoLayout(viewContext).also { videoLayout = it } },
@@ -484,6 +497,31 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     }
                     Spacer(Modifier.weight(1f))
                     Text(formatLibVlcPlaybackTime(durationMs), color = Color(0xFFB7C4D6), fontSize = 11.sp)
+                }
+                if (isoMode) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            val titles = runCatching { mediaPlayer.getTitles()?.toList() ?: emptyList() }.getOrDefault(emptyList())
+                            val menuIndex = titles.indexOfFirst { it.isMenu() }
+                            dvdMenuTitleIndex = menuIndex
+                            if (menuIndex >= 0) {
+                                mediaPlayer.setTitle(menuIndex)
+                                DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "titleIndex=$menuIndex; action=setTitle")
+                            } else {
+                                Toast.makeText(context, "Este DVD não disponibilizou um título de menu ao LibVLC.", Toast.LENGTH_SHORT).show()
+                                DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "menuTitleNotFound; titleCount=${titles.size}")
+                            }
+                        }) { Text("MENU PRINCIPAL", color = Color(0xFF63E4F2), fontSize = 10.sp) }
+                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Up) }) { Text("↑", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Left) }) { Text("←", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Activate) }) { Text("OK", color = Color(0xFF63E4F2), fontSize = 11.sp) }
+                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Right) }) { Text("→", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Down) }) { Text("↓", color = Color.White, fontSize = 18.sp) }
+                    }
                 }
             }
         }
