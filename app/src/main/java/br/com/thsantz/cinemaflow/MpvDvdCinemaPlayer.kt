@@ -907,7 +907,7 @@ private fun applyDvdVideoFilters(
 ): Result<String> = runCatching {
     require(!(yadif && bwdif)) { "YADIF e BWDIF são mutuamente exclusivos" }
     val filters = buildList {
-        if (denoise) add("lavfi=[hqdn3d=1.5:1.5:6:6]")
+        if (denoise) add("lavfi=[hqdn3d=luma_spatial=1.5:chroma_spatial=1.5:luma_tmp=6:chroma_tmp=6]")
         if (deblock) add("lavfi=[deblock=filter=weak:block=8]")
         if (yadif) add("lavfi=[yadif=mode=send_field:parity=auto:deint=interlaced]")
         if (bwdif) add("lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
@@ -922,7 +922,7 @@ private fun applyDvdVideoFilters(
     // The native wrapper does not expose mpv_command's return code; native
     // warnings/errors are captured by MPVLib.LogObserver and stored in diagnostics.
     if (filters.isEmpty()) {
-        mpv.command(arrayOf("vf", "clr"))
+        mpv.command(arrayOf("vf", "clr", ""))
     } else {
         mpv.command(arrayOf("vf", "set", chain))
     }
