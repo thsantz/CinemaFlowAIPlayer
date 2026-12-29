@@ -301,9 +301,9 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("opengl-es", "yes")
                         mpv.setOptionString("hwdec", "mediacodec-copy")
                         // Use YADIF for broader libavfilter compatibility on Android DVD surfaces.
-                        // send_field doubles interlaced cadence: NTSC ~59.94p, PAL 50p.
-                        // Progressive frames are passed through unchanged.
-                        mpv.setOptionString("vf", "lavfi=[yadif=mode=send_field:parity=auto:deint=interlaced]")
+                        // send_frame preserves the source frame cadence; it deinterlaces without doubling FPS.
+                        // NTSC remains ~29.97 fps and PAL remains 25 fps.
+                        mpv.setOptionString("vf", "lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -325,7 +325,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; deinterlace=yadif(send_field)")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; deinterlace=yadif(send_frame)")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
