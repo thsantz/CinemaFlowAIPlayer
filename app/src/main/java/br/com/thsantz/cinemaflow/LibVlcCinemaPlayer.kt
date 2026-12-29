@@ -94,6 +94,19 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         ))
     }
     val mediaPlayer = remember(libVlc) { MediaPlayer(libVlc) }
+    fun navigateDvd(action: Int, label: String) {
+        runCatching { mediaPlayer.navigate(action) }
+            .onSuccess {
+                DiagnosticsLogger.record(
+                    "LIBVLC_DVD_NAV",
+                    "action=$label; title=${runCatching { mediaPlayer.title }.getOrDefault(-1)}; chapter=${runCatching { mediaPlayer.chapter }.getOrDefault(-1)}"
+                )
+            }
+            .onFailure {
+                DiagnosticsLogger.record("LIBVLC_DVD_NAV_ERROR", "action=$label; error=${it.message}")
+                Toast.makeText(context, "Falha no comando de navegação DVD: $label", Toast.LENGTH_SHORT).show()
+            }
+    }
     var openStarted by remember(mediaPlayer, uri) { mutableStateOf(false) }
     val isoDescriptor = remember(uri) { AtomicReference<ParcelFileDescriptor?>(null) }
     val stagedIsoFile = remember(uri) { AtomicReference<File?>(null) }
@@ -367,21 +380,22 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(isoMode, controlsVisible) {
-        // In DVD navigation mode, a tap on the picture activates the highlighted item.
-        // The Compose controls remain separate clickable children above the video.
-        detectTapGestures {
-            if (isoMode && controlsVisible) {
-                runCatching { mediaPlayer.navigate(MediaPlayer.Navigate.Activate) }
-                    .onFailure { DiagnosticsLogger.record("LIBVLC_DVD_NAV_ERROR", "activate=${it.message}") }
-            } else controlsVisible = true
-        }
-    }) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { viewContext -> VLCVideoLayout(viewContext).also { videoLayout = it } },
             modifier = Modifier.fillMaxSize(),
             onRelease = { view ->
                 if (videoLayout === view) videoLayout = null
+            }
+        )
+        // Dedicated transparent hit target sits above the video but below every control.
+        // This prevents the full-screen tap detector from consuming button clicks.
+        Box(
+            Modifier.fillMaxSize().pointerInput(isoMode, controlsVisible) {
+                detectTapGestures {
+                    if (isoMode && controlsVisible) navigateDvd(MediaPlayer.Navigate.Activate, "TOUCH_ACTIVATE")
+                    else controlsVisible = true
+                }
             }
         )
         if (buffering) {
@@ -509,18 +523,38 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                             val menuIndex = titles.indexOfFirst { it.isMenu() }
                             dvdMenuTitleIndex = menuIndex
                             if (menuIndex >= 0) {
-                                mediaPlayer.setTitle(menuIndex)
-                                DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "titleIndex=$menuIndex; action=setTitle")
+                                runCatching {
+                                    mediaPlayer.setTitle(menuIndex)
+                                    DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "titleIndex=$menuIndex; action=setTitle")
+                                    mainHandler.postDelayed({
+                                        runCatching {
+                                            val chapters = mediaPlayer.getChapters(menuIndex)?.toList().orEmpty()
+                                            val rootChapter = chapters.indexOfFirst { it.name.equals("Root", ignoreCase = true) }
+                                                .takeIf { it >= 0 }
+                                                ?: 1.takeIf { chapters.size > 1 }
+                                            DiagnosticsLogger.record(
+                                                "LIBVLC_DVD_MENU_CHAPTERS",
+                                                "titleIndex=$menuIndex; chapters=${chapters.mapIndexed { index, chapter -> "$index:${chapter.name}" }}; rootChapter=${rootChapter ?: -1}"
+                                            )
+                                            if (rootChapter != null) mediaPlayer.setChapter(rootChapter)
+                                        }.onFailure {
+                                            DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU_ERROR", "chapterSelect=${it.message}")
+                                        }
+                                    }, 400L)
+                                }.onFailure {
+                                    Toast.makeText(context, "Não foi possível abrir o menu principal do DVD.", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU_ERROR", "setTitle=${it.message}")
+                                }
                             } else {
                                 Toast.makeText(context, "Este DVD não disponibilizou um título de menu ao LibVLC.", Toast.LENGTH_SHORT).show()
                                 DiagnosticsLogger.record("LIBVLC_DVD_ROOT_MENU", "menuTitleNotFound; titleCount=${titles.size}")
                             }
                         }) { Text("MENU PRINCIPAL", color = Color(0xFF63E4F2), fontSize = 10.sp) }
-                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Up) }) { Text("↑", color = Color.White, fontSize = 18.sp) }
-                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Left) }) { Text("←", color = Color.White, fontSize = 18.sp) }
-                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Activate) }) { Text("OK", color = Color(0xFF63E4F2), fontSize = 11.sp) }
-                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Right) }) { Text("→", color = Color.White, fontSize = 18.sp) }
-                        TextButton(onClick = { mediaPlayer.navigate(MediaPlayer.Navigate.Down) }) { Text("↓", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Up, "UP") }) { Text("↑", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Left, "LEFT") }) { Text("←", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Activate, "ACTIVATE") }) { Text("OK", color = Color(0xFF63E4F2), fontSize = 11.sp) }
+                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Right, "RIGHT") }) { Text("→", color = Color.White, fontSize = 18.sp) }
+                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Down, "DOWN") }) { Text("↓", color = Color.White, fontSize = 18.sp) }
                     }
                 }
             }
