@@ -588,13 +588,14 @@ internal fun MpvDvdCinemaPlayer(
                             if (mpv != null) {
                                 val next = !dvdUpscaleEnabled
                                 val result = runCatching {
-                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_upscale:lavfi-scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos"))
+                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_upscale:lavfi=[scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos]"))
                                     else mpv.command(arrayOf("vf", "remove", "@dvd_upscale"))
                                 }
                                 if (result.isSuccess) {
                                     dvdUpscaleEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "enabled=$next; target=1920x1080; filter=lavfi-scale; algorithm=lanczos")
+                                    val activeFilters = mpv.getPropertyString("vf") ?: "não informado"
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "requested=$next; target=1920x1080; filter=lavfi scale; algorithm=lanczos; vf=$activeFilters")
                                 } else {
                                     Toast.makeText(context, "Não foi possível aplicar o upscale", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
