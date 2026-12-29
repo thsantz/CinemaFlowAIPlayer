@@ -83,6 +83,26 @@ meson setup "$build" --cross-file "$prefix_dir/crossfile.txt" \
 ninja -C "$build" -j"$cores"
 DESTDIR="$prefix_dir" ninja -C "$build" install
 if [ "$component" = "dvdcss" ]; then
+  # libdvdcss' generated pkg-config metadata is being interpreted by Meson as
+  # an rpath argument, so the .so path is consumed as the rpath value instead
+  # of being passed to ld.lld as an input library. Normalize Libs to -L/-l.
+  cat > "$prefix_dir/usr/local/lib/pkgconfig/libdvdcss.pc" <<'PC'
+prefix=/usr/local
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: libdvdcss
+Description: VideoLAN DVD CSS access library
+Version: 1.6.0
+Libs: -L\${libdir} -ldvdcss
+Cflags: -I\${includedir}
+PC
+  echo "=== normalized libdvdcss pkg-config flags ==="
+  PKG_CONFIG_PATH="$prefix_dir/usr/local/lib/pkgconfig" pkg-config --libs libdvdcss
+  PKG_CONFIG_PATH="$prefix_dir/usr/local/lib/pkgconfig" pkg-config --cflags libdvdcss
+fi
+if [ "$component" = "dvdcss" ]; then
   echo "=== libdvdcss exported dynamic symbols ==="
   llvm-nm -D --defined-only "$prefix_dir/usr/local/lib/libdvdcss.so" | sort || true
   echo "=== libdvdcss ELF dynamic section ==="
