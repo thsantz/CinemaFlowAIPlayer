@@ -75,6 +75,7 @@ internal fun MpvDvdCinemaPlayer(
     var aspectMenu by remember { mutableStateOf(false) }
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
+    var dvdMenuActive by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(false) }
@@ -259,6 +260,14 @@ internal fun MpvDvdCinemaPlayer(
             var fileLoaded = false
             val observer = object : MPVLib.EventObserver {
                 override fun eventProperty(property: String) {
+                    if (property == "disc-menu-active") {
+                        main.post {
+                            val active = engine?.getPropertyBoolean("disc-menu-active") == true
+                            dvdMenuActive = active
+                            status = if (active) "Menu do DVD ativo • use os controles de navegação" else if (loaded) "DVD • reprodução" else status
+                            DiagnosticsLogger.record("DVD_MENU_STATE", "active=$active")
+                        }
+                    }
                     if (property == "track-list") {
                         main.post { engine?.let { mpv ->
                             refreshTrackLists(mpv)
@@ -297,7 +306,7 @@ internal fun MpvDvdCinemaPlayer(
                                     dvdDeblockEnabled = false
                                     dvdUpscaleEnabled = false
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_FILTER_DEFAULTS", "yadif=false; hqdn3d=false; deblock=false; upscale=false")
+                                    DiagnosticsLogger.record("DVD_FILTER_DEFAULTS", "yadif=false; bwdif=false; hqdn3d=false; deblock=false; upscale=false")
                                 }
                                 DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
                             }
@@ -346,6 +355,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                         mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
+                        mpv.observeProperty("disc-menu-active", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.attachSurface(holder.surface)
                         engine = mpv
                         val input = if (isoMode) "dvd://" else directFdInput
@@ -455,6 +465,12 @@ internal fun MpvDvdCinemaPlayer(
                             onClick = {
                                 runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
                                     .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "title-menu failed") }
+                                main.postDelayed({ engine?.let { mpv ->
+                                    val active = mpv.getPropertyBoolean("disc-menu-active") == true
+                                    dvdMenuActive = active
+                                    DiagnosticsLogger.record("DVD_MENU_VERIFY", "action=title-menu; active=$active")
+                                    if (!active) Toast.makeText(context, "O disco não confirmou a abertura do menu principal.", Toast.LENGTH_SHORT).show()
+                                } }, 700L)
                                 dvdNavigationVisible = true
                                 status = "Solicitando menu principal do disco…"
                                 DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-title-menu; loaded=$loaded")
@@ -471,6 +487,12 @@ internal fun MpvDvdCinemaPlayer(
                             onClick = {
                                 runCatching { engine?.command(arrayOf("discnav", "menu")) }
                                     .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "menu failed") }
+                                main.postDelayed({ engine?.let { mpv ->
+                                    val active = mpv.getPropertyBoolean("disc-menu-active") == true
+                                    dvdMenuActive = active
+                                    DiagnosticsLogger.record("DVD_MENU_VERIFY", "action=menu; active=$active")
+                                    if (!active) Toast.makeText(context, "O disco não confirmou a abertura do menu do título.", Toast.LENGTH_SHORT).show()
+                                } }, 700L)
                                 dvdNavigationVisible = true
                                 status = "Solicitando menu do título…"
                                 DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-menu; loaded=$loaded")
@@ -538,36 +560,10 @@ internal fun MpvDvdCinemaPlayer(
                         onClick = {
                             val mpv = engine
                             if (mpv != null) {
-                                val next = !dvdDeinterlaceEnabled
-                                val result = runCatching {
-                                    if (next) {
-                                        mpv.command(arrayOf("vf", "remove", "@dvd_bwdif"))
-                                        mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
-                                    } else mpv.command(arrayOf("vf", "remove", "@dvd_yadif"))
-                                }
-                                if (result.isSuccess) {
-                                    dvdDeinterlaceEnabled = next
-                                    if (next) dvdBwdifEnabled = false
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=$next; filter=yadif; mode=send_frame; cadence=original")
-                                } else DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(if (dvdDeinterlaceEnabled) "YADIF: ON" else "YADIF: OFF",
-                            color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
                                 val next = !dvdBwdifEnabled
                                 val result = runCatching {
                                     if (next) {
-                                        mpv.command(arrayOf("vf", "remove", "@dvd_yadif"))
+                                        runCatching { mpv.command(arrayOf("vf", "remove", "@dvd_yadif")) }
                                         mpv.command(arrayOf("vf", "add", "@dvd_bwdif:lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]"))
                                     } else mpv.command(arrayOf("vf", "remove", "@dvd_bwdif"))
                                 }
@@ -653,8 +649,11 @@ internal fun MpvDvdCinemaPlayer(
                                 if (result.isSuccess) {
                                     dvdUpscaleEnabled = next
                                     refreshVideoInfo(mpv)
-                                    val activeFilters = mpv.getPropertyString("vf") ?: "não informado"
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "requested=$next; target=1920x1080; filter=lavfi scale; algorithm=lanczos; vf=$activeFilters")
+                                    val vfCount = mpv.getPropertyInt("vf/count") ?: -1
+                                    val firstFilter = mpv.getPropertyString("vf/0/name") ?: "não informado"
+                                    val firstLabel = mpv.getPropertyString("vf/0/label") ?: "sem rótulo"
+                                    val firstParams = mpv.getPropertyString("vf/0/params") ?: "sem parâmetros"
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "requested=$next; target=1920x1080; algorithm=lanczos; vfCount=$vfCount; firstName=$firstFilter; firstLabel=$firstLabel; firstParams=$firstParams")
                                 } else {
                                     Toast.makeText(context, "Não foi possível aplicar o upscale", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
