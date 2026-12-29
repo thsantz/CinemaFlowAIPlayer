@@ -100,25 +100,10 @@ if [ "$component" = "dvdread" ]; then
   meson_args+=(-Dlibdvdcss=disabled)
 fi
 meson setup "$build" --cross-file "$prefix_dir/crossfile.txt" "${meson_args[@]}"
-if [ "$component" = "dvdread" ]; then
-  # Meson emits the discovered absolute libdvdcss path after an empty
-  # -Wl,-rpath, argument. lld consumes that path as the rpath value, not
-  # as a library input, leaving dvdcss_* unresolved. Rewrite the generated
-  # Ninja link argument to an explicit -L/-l pair before linking.
-  python3 - "$build/build.ninja" "$prefix_dir/usr/local/lib" <<'PY'
-import sys
-from pathlib import Path
-p = Path(sys.argv[1])
-libdir = sys.argv[2]
-s = p.read_text()
-bad = f"-Wl,-rpath, {libdir}/libdvdcss.so"
-if bad not in s:
-    raise SystemExit("Expected malformed libdvdcss rpath argument was not found in build.ninja")
-s = s.replace(bad, f"-L{libdir} -ldvdcss")
-p.write_text(s)
-print("Patched dvdread link command to use -L/-ldvdcss")
-PY
-fi
+# libdvdcss is intentionally disabled as a Meson dependency for dvdread;
+# the explicit -L/-ldvdcss input is supplied through LDFLAGS above. Do not
+# rewrite Meson's generated Ninja file: with the dependency disabled, the
+# old absolute-path rpath fragment may not exist at all.
 ninja -C "$build" -j"$cores"
 DESTDIR="$prefix_dir" ninja -C "$build" install
 if [ "$component" = "dvdcss" ]; then
