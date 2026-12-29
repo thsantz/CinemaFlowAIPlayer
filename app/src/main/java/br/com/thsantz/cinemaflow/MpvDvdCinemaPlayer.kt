@@ -77,6 +77,7 @@ internal fun MpvDvdCinemaPlayer(
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(true) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -137,6 +138,16 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("ÁUDIO ATIVO")
             appendLine("Codec: $audioCodec")
             appendLine("Canais: $channels • Amostragem: $sampleRate Hz")
+            appendLine()
+            appendLine("PROCESSAMENTO DVD")
+            appendLine("Desentrelaçamento: ${if (dvdDeinterlaceEnabled) "YADIF • send_frame (cadência original)" else "Desativado"}")
+            appendLine("Upscale: ${if (dvdUpscaleEnabled) "1920 × 1080 • Lanczos" else "Desativado"}")
+            if (dvdUpscaleEnabled && width > 0 && height > 0) {
+                val factor = minOf(1920f / width, 1080f / height)
+                val outW = (width * factor).toInt()
+                val outH = (height * factor).toInt()
+                appendLine("Escala estimada: ${"%.2f".format(Locale.ROOT, factor)}× • ${outW} × ${outH}")
+            }
             appendLine()
             appendLine("FAIXAS")
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
@@ -273,6 +284,12 @@ internal fun MpvDvdCinemaPlayer(
                                 engine?.let { mpv ->
                                     refreshTrackLists(mpv)
                                     refreshVideoInfo(mpv)
+                                    if (dvdDeinterlaceEnabled) {
+                                        val deint = runCatching {
+                                            mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
+                                        }
+                                        DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=true; filter=yadif; mode=send_frame; success=" + deint.isSuccess + (deint.exceptionOrNull()?.message?.let { "; error=$it" } ?: ""))
+                                    }
                                 }
                                 DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
                             }
@@ -304,7 +321,7 @@ internal fun MpvDvdCinemaPlayer(
                         // This avoids a failing MediaCodec-copy/lavfi path on some Android GPUs.
                         // Native deinterlacing keeps the original cadence (NTSC ~29.97 / PAL 25).
                         mpv.setOptionString("hwdec", "no")
-                        mpv.setOptionString("deinterlace", "yes")
+                        mpv.setOptionString("deinterlace", "no")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -326,7 +343,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; deinterlace=native")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; deinterlace=YADIF-send_frame")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
@@ -386,14 +403,14 @@ internal fun MpvDvdCinemaPlayer(
                 isClickable = true
                 setOnTouchListener { view, event ->
                     if (controls && isoMode && loaded && dvdNavigationVisible) {
-                        // mpv discnav mouse coordinates are video/surface pixels, not 0..1 fractions.
-                        val px = event.x.coerceIn(0f, view.width.toFloat().coerceAtLeast(1f))
-                        val py = event.y.coerceIn(0f, view.height.toFloat().coerceAtLeast(1f))
+                        // mpv discnav mouse coordinates are normalized to 0..1.
+                        val px = (event.x / view.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val py = (event.y / view.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                                engine?.command(arrayOf("discnav", "mouse-move", px.toInt().toString(), py.toInt().toString()))
+                                engine?.command(arrayOf("discnav", "mouse-move", px.toString(), py.toString()))
                             MotionEvent.ACTION_UP ->
-                                engine?.command(arrayOf("discnav", "mouse-click", px.toInt().toString(), py.toInt().toString()))
+                                engine?.command(arrayOf("discnav", "mouse-click", px.toString(), py.toString()))
                         }
                         true
                     } else {
@@ -425,31 +442,35 @@ internal fun MpvDvdCinemaPlayer(
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
                 if (isoMode) {
-                    // Keep DVD navigation as a dedicated, full-width action so it cannot
-                    // disappear between transport controls on narrower displays.
-                    Button(
-                        onClick = {
-                            // Use the live DVD navigation command. Reloading dvd://menu
-                            // ends the current title on this libmpv build instead of
-                            // entering the authored root menu.
-                            runCatching { engine?.command(arrayOf("discnav", "menu")) }
-                                .onFailure {
-                                    DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "discnav menu failed")
-                                }
-                            dvdNavigationVisible = true
-                            status = "Comando de menu enviado ao DVD"
-                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-menu; loaded=$loaded; dvdDevice=" + (stagedIsoPath ?: "unknown"))
-                        },
-                        enabled = loaded,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF123746),
-                            contentColor = Color(0xFF63E4F2)
-                        )
-                    ) {
-                        Icon(Icons.Default.Menu, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("MENU DO DVD  •  CAPÍTULOS / EXTRAS", fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
+                                    .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "title-menu failed") }
+                                dvdNavigationVisible = true
+                                status = "Solicitando menu principal do disco…"
+                                DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-title-menu; loaded=$loaded")
+                            },
+                            enabled = loaded,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF123746), contentColor = Color(0xFF63E4F2))
+                        ) {
+                            Icon(Icons.Default.Menu, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("MENU PRINCIPAL", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                    .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "menu failed") }
+                                dvdNavigationVisible = true
+                                status = "Solicitando menu do título…"
+                                DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-menu; loaded=$loaded")
+                            },
+                            enabled = loaded,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) { Text("MENU DO TÍTULO", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                     }
                 }
                 Row(
@@ -485,17 +506,15 @@ internal fun MpvDvdCinemaPlayer(
                             if (mpv != null) {
                                 val next = !dvdUpscaleEnabled
                                 val result = runCatching {
-                                    if (next) {
-                                        mpv.command(arrayOf("vf", "add", "@dvd_upscale:lavfi-scale=1920:1080:force_original_aspect_ratio=decrease:flags=bicubic"))
-                                    } else {
-                                        mpv.command(arrayOf("vf", "remove", "@dvd_upscale"))
-                                    }
+                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_upscale:lavfi-scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos"))
+                                    else mpv.command(arrayOf("vf", "remove", "@dvd_upscale"))
                                 }
                                 if (result.isSuccess) {
                                     dvdUpscaleEnabled = next
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "enabled=$next; target=1920x1080; filter=bicubic")
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "enabled=$next; target=1920x1080; filter=lavfi-scale; algorithm=lanczos")
                                 } else {
-                                    Toast.makeText(context, "Não foi possível alterar o upscale", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Não foi possível aplicar o upscale", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
                                 }
                             }
@@ -504,7 +523,7 @@ internal fun MpvDvdCinemaPlayer(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            if (dvdUpscaleEnabled) "UPSCALE 1080P: ON" else "UPSCALE 1080P: OFF",
+                            if (dvdUpscaleEnabled) "UPSCALE 1080P • LANCZOS: ON" else "UPSCALE 1080P: OFF",
                             color = if (dvdUpscaleEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
