@@ -58,7 +58,7 @@ s = p.read_text()
 needle = "\t--enable-muxer=mov,matroska,mpegts"
 if needle not in s:
     raise SystemExit("Could not locate FFmpeg configure options")
-s = s.replace(needle, needle + "\n\t--enable-avfilter --enable-filter=hqdn3d --enable-filter=deblock --enable-filter=yadif --enable-filter=bwdif", 1)
+s = s.replace(needle, needle + "\n\t--enable-avfilter --enable-filter=hqdn3d,deblock,yadif,bwdif", 1)
 p.write_text(s)
 
 p = Path("scripts/mpv.sh")
@@ -180,6 +180,19 @@ test -f "$PREFIX/lib/libdvdnav.so"
 test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
 test -f "$PREFIX/lib/libavfilter.so"
+
+# Validate the actual shared-library registries, not only FFmpeg config macros.
+# The previous APK contained HQDN3D only and lacked MPV's discnav command string.
+for filter in hqdn3d deblock yadif bwdif; do
+  strings "$PREFIX/lib/libavfilter.so" | grep -Fxq "$filter" || {
+    echo "FFmpeg filter $filter is missing from the final libavfilter registry" >&2
+    exit 1
+  }
+done
+strings "$PREFIX/lib/libmpv.so" | grep -Fxq "discnav" || {
+  echo "MPV discnav command is missing from the final libmpv command registry" >&2
+  exit 1
+}
 
 # Rebuild the JNI bridge against this exact MPV/FFmpeg ABI instead of reusing
 # an older bridge that may have stale FFmpeg SONAME dependencies.
