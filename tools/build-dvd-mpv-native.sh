@@ -58,7 +58,7 @@ s = p.read_text()
 needle = "\t--enable-muxer=mov,matroska,mpegts"
 if needle not in s:
     raise SystemExit("Could not locate FFmpeg configure options")
-s = s.replace(needle, needle + "\n\t--enable-avfilter --enable-filter=hqdn3d,deblock,yadif,bwdif", 1)
+s = s.replace(needle, needle + "\n\t--enable-avfilter --enable-filter=hqdn3d --enable-filter=deblock --enable-filter=yadif --enable-filter=bwdif", 1)
 p.write_text(s)
 
 p = Path("scripts/mpv.sh")
