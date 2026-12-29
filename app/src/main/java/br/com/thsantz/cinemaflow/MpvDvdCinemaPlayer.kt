@@ -477,19 +477,8 @@ internal fun MpvDvdCinemaPlayer(
         // This Compose hit target is above the video and below the control panels,
         // so taps on buttons remain clickable while taps on the picture can select a DVD item.
         Box(
-            Modifier.fillMaxSize().pointerInput(controls, loaded, dvdMenuActive) {
-                detectTapGestures { offset ->
-                    controls = true
-                    if (loaded && dvdMenuActive) {
-                        val x = (offset.x / size.width).coerceIn(0f, 1f)
-                        val y = (offset.y / size.height).coerceIn(0f, 1f)
-                        val xs = String.format(Locale.US, "%.4f", x)
-                        val ys = String.format(Locale.US, "%.4f", y)
-                        runCatching { error("DVD menu navigation unsupported by bundled libmpv") }
-                            .onSuccess { DiagnosticsLogger.record("DVD_TOUCH_NAV", "action=mouse-click;x=$xs;y=$ys") }
-                            .onFailure { DiagnosticsLogger.record("DVD_TOUCH_NAV_ERROR", it.stackTraceToString()) }
-                    }
-                }
+            Modifier.fillMaxSize().pointerInput(controls) {
+                detectTapGestures { controls = true }
             }
         )
         if (!loaded) CircularProgressIndicator(
@@ -513,39 +502,6 @@ internal fun MpvDvdCinemaPlayer(
                     .background(Color(0xF20A101C))
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
-                if (isoMode) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf("left", "up", "down", "right", "select", "prev").forEach { action ->
-                            TextButton(
-                                onClick = {
-                                    runCatching { error("DVD navigation unsupported by bundled libmpv") }
-                                        .onSuccess { DiagnosticsLogger.record("DVD_DISC_NAV", "action=$action;backend=MPV") }
-                                        .onFailure { DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=$action;${it.stackTraceToString()}") }
-                                },
-                                enabled = loaded,
-                                contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    when (action) {
-                                        "left" -> "←"
-                                        "up" -> "↑"
-                                        "down" -> "↓"
-                                        "right" -> "→"
-                                        "select" -> "OK"
-                                        else -> "VOLTAR"
-                                    },
-                                    color = if (action == "select") Color(0xFF63E4F2) else Color.White,
-                                    fontSize = if (action == "prev") 9.sp else 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
                 Column(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
