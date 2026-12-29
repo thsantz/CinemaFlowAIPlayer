@@ -77,7 +77,7 @@ internal fun MpvDvdCinemaPlayer(
     var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
-    var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(true) }
+    var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeblockEnabled by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
@@ -288,12 +288,13 @@ internal fun MpvDvdCinemaPlayer(
                                 engine?.let { mpv ->
                                     refreshTrackLists(mpv)
                                     refreshVideoInfo(mpv)
-                                    val deint = runCatching {
-                                        mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
-                                    }
-                                    dvdDeinterlaceEnabled = deint.isSuccess
+                                    // All optional picture filters start disabled; the user enables them from the control bar.
+                                    dvdDeinterlaceEnabled = false
+                                    dvdDenoiseEnabled = false
+                                    dvdDeblockEnabled = false
+                                    dvdUpscaleEnabled = false
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=" + deint.isSuccess + "; filter=yadif; mode=send_frame; cadence=original" + (deint.exceptionOrNull()?.message?.let { "; error=$it" } ?: ""))
+                                    DiagnosticsLogger.record("DVD_FILTER_DEFAULTS", "yadif=false; hqdn3d=false; deblock=false; upscale=false")
                                 }
                                 DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
                             }
