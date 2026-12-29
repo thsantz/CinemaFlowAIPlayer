@@ -857,6 +857,7 @@ internal fun MpvDvdCinemaPlayer(
                                     .onSuccess { dvdBwdifEnabled = next; dvdDeinterlaceEnabled = yadif; refreshVideoInfo(mpv); DiagnosticsLogger.record("DVD_BWDIF", "enabled=" + next + ";yadif=" + yadif) }
                                     .onFailure { DiagnosticsLogger.record("DVD_BWDIF_ERROR", it.message ?: "unknown") }
                             } })
+                        }
                     }
                 },
                 confirmButton = { TextButton(onClick = { showDvdFiltersMenu = false }) { Text("FECHAR", color = Color(0xFF63E4F2)) } },
