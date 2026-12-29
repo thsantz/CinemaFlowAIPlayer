@@ -120,7 +120,9 @@ internal fun MpvDvdCinemaPlayer(
         fun prop(name: String) = mpv.getPropertyString(name)?.takeIf { it.isNotBlank() }
         val width = mpv.getPropertyInt("video-params/w") ?: 0
         val height = mpv.getPropertyInt("video-params/h") ?: 0
-        val fps = prop("container-fps") ?: prop("estimated-vf-fps") ?: "não identificado"
+        val vfFps = mpv.getPropertyDouble("estimated-vf-fps")
+        val containerFps = mpv.getPropertyDouble("container-fps")
+        val fps = (vfFps ?: containerFps)?.let { String.format(Locale.ROOT, "%.3f", it) } ?: "não identificado"
         val codec = prop("video-codec") ?: "não identificado"
         val transfer = prop("video-params/transfer") ?: "não identificada"
         val primaries = prop("video-params/primaries") ?: "não identificado"
@@ -258,6 +260,16 @@ internal fun MpvDvdCinemaPlayer(
             // so the demuxer gets a seekable stream without reopening a procfs symlink.
             val directFdInput = "fd://" + fd.fd
             var fileLoaded = false
+            val logObserver = object : MPVLib.LogObserver {
+                override fun logMessage(prefix: String, level: Int, text: String) {
+                    if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN) {
+                        DiagnosticsLogger.record(
+                            "MPV_NATIVE_LOG",
+                            "prefix=$prefix; level=$level; message=${text.take(600)}"
+                        )
+                    }
+                }
+            }
             val observer = object : MPVLib.EventObserver {
                 override fun eventProperty(property: String) {
                     if (property == "disc-menu-active") {
@@ -347,6 +359,9 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("demuxer-max-back-bytes", "8MiB")
                         mpv.setOptionString("video-sync", "audio")
                         mpv.setOptionString("framedrop", "vo")
+                        mpv.addLogObserver(logObserver)
+                        val logRequest = mpv.requestLogMessages("warn")
+                        DiagnosticsLogger.record("MPV_LOG_CAPTURE", "level=warn; result=$logRequest")
                         if (isoMode) mpv.setOptionString("dvd-device", path)
                         else mpv.setOptionString("demuxer-lavf-format", "mpeg")
                         mpv.init()
@@ -376,6 +391,7 @@ internal fun MpvDvdCinemaPlayer(
                         runCatching { mpv.setPropertyString("vo", "null") }
                         runCatching { mpv.detachSurface() }
                         runCatching { mpv.removeObserver(observer) }
+                        runCatching { mpv.removeLogObserver(logObserver) }
                         runCatching { mpv.destroy() }
                     }
                     engine = null
@@ -521,7 +537,7 @@ internal fun MpvDvdCinemaPlayer(
                                     dvdDeinterlaceEnabled = next
                                     dvdBwdifEnabled = false
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "property=vf; applied=$next; filter=yadif; mode=send_frame; cadence=original")
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "commandSent=true; filter=yadif; mode=send_frame; cadence=original; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}")
                                 } else {
                                     Toast.makeText(context, "MPV recusou o filtro YADIF", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
@@ -549,7 +565,7 @@ internal fun MpvDvdCinemaPlayer(
                                     dvdBwdifEnabled = next
                                     dvdDeinterlaceEnabled = false
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "property=vf; applied=$next; filter=bwdif; mode=send_field; cadence=doubled")
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "commandSent=true; filter=bwdif; mode=send_field; cadence=doubled; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}")
                                 } else {
                                     Toast.makeText(context, "MPV recusou o filtro BWDIF", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_BWDIF_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
@@ -575,7 +591,7 @@ internal fun MpvDvdCinemaPlayer(
                                 if (result.isSuccess) {
                                     dvdDenoiseEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DENOISE", "property=vf; applied=$next; filter=hqdn3d")
+                                    DiagnosticsLogger.record("DVD_DENOISE", "commandSent=true; filter=hqdn3d")
                                 } else {
                                     Toast.makeText(context, "MPV recusou HQDN3D", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
@@ -601,7 +617,7 @@ internal fun MpvDvdCinemaPlayer(
                                 if (result.isSuccess) {
                                     dvdDeblockEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEBLOCK", "property=vf; applied=$next; filter=deblock")
+                                    DiagnosticsLogger.record("DVD_DEBLOCK", "commandSent=true; filter=deblock")
                                 } else {
                                     Toast.makeText(context, "MPV recusou o filtro deblock", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_DEBLOCK_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
@@ -627,7 +643,7 @@ internal fun MpvDvdCinemaPlayer(
                                 if (result.isSuccess) {
                                     dvdUpscaleEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "property=vf; applied=$next; target=1920x1080; algorithm=lanczos")
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "commandSent=true; target=1920x1080; algorithm=lanczos")
                                 } else {
                                     Toast.makeText(context, "MPV recusou o upscale Lanczos", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
@@ -826,7 +842,7 @@ private fun applyDvdVideoFilters(
     denoise: Boolean,
     deblock: Boolean,
     upscale: Boolean
-): Result<Unit> = runCatching {
+): Result<String> = runCatching {
     require(!(yadif && bwdif)) { "YADIF e BWDIF são mutuamente exclusivos" }
     val filters = buildList {
         if (yadif) add("lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]")
@@ -836,24 +852,17 @@ private fun applyDvdVideoFilters(
         if (upscale) add("lavfi=[scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos]")
     }
     val chain = filters.joinToString(",")
-    // "vf set" replaces the complete chain; an empty argument clears it.
+    // MPV's vf is an object-list property (MPV_FORMAT_NODE), not a string.
+    // The wrapper's getPropertyString("vf") always requests MPV_FORMAT_STRING,
+    // so reading it back as text is invalid. Use the documented vf command.
+    // The native wrapper does not expose mpv_command's return code; native
+    // warnings/errors are captured by MPVLib.LogObserver and stored in diagnostics.
     mpv.command(arrayOf("vf", "set", chain))
-    val readback = mpv.getPropertyString("vf").orEmpty()
-    val expectedNames = buildList {
-        if (yadif) add("yadif")
-        if (bwdif) add("bwdif")
-        if (denoise) add("hqdn3d")
-        if (deblock) add("deblock")
-        if (upscale) add("scale")
-    }
-    val missing = expectedNames.filterNot { readback.contains(it, ignoreCase = true) }
     DiagnosticsLogger.record(
-        "DVD_FILTER_CHAIN",
-        "method=vf-set; requested=${filters.joinToString("|").ifBlank { "none" }}; readback=${readback.take(500)}; missing=${missing.joinToString(",").ifBlank { "none" }}"
+        "DVD_FILTER_COMMAND",
+        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
     )
-    check(missing.isEmpty()) {
-        "MPV não confirmou os filtros: ${missing.joinToString(", ")}; retorno vf=${readback.ifBlank { "(vazio)" }}"
-    }
+    chain
 }
 
 
