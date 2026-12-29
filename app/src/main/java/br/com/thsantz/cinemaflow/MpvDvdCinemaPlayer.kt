@@ -779,13 +779,54 @@ internal fun MpvDvdCinemaPlayer(
                             } })
                         }
                         Divider()
-                        Text("FILTROS NÃO DISPONÍVEIS NESTA AAR", color = Color(0xFFFFC66D), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                        listOf(
-                            "HQDN3D — redução de ruído: filtro libavfilter não confirmado nesta compilação.",
-                            "Deblock — redução de blocos MPEG: filtro libavfilter não confirmado.",
-                            "YADIF — desentrelaçamento: filtro ausente nesta compilação.",
-                            "BWDIF — desentrelaçamento: filtro ausente nesta compilação."
-                        ).forEach { item -> Text("• " + item, color = Color.LightGray, fontSize = 10.sp) }
+                        Text("REDUÇÃO DE RUÍDO E ARTEFATOS", color = Color(0xFF63E4F2), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("HQDN3D • redução de ruído", color = Color.White)
+                                Text("Suaviza ruído temporal/espacial; pode remover detalhes se exagerado.", color = Color.LightGray, fontSize = 10.sp)
+                            }
+                            Switch(checked = dvdDenoiseEnabled, onCheckedChange = { next -> engine?.let { mpv ->
+                                applyDvdVideoFilters(mpv, dvdDeinterlaceEnabled, dvdBwdifEnabled, next, dvdDeblockEnabled, dvdUpscaleEnabled, dvdUpscaleMode)
+                                    .onSuccess { dvdDenoiseEnabled = next; refreshVideoInfo(mpv); DiagnosticsLogger.record("DVD_HQDN3D", "enabled=" + next) }
+                                    .onFailure { DiagnosticsLogger.record("DVD_HQDN3D_ERROR", it.message ?: "unknown") }
+                            } })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Deblock • blocos MPEG", color = Color.White)
+                                Text("Reduz blocos de compressão; intensidade fraca para preservar textura.", color = Color.LightGray, fontSize = 10.sp)
+                            }
+                            Switch(checked = dvdDeblockEnabled, onCheckedChange = { next -> engine?.let { mpv ->
+                                applyDvdVideoFilters(mpv, dvdDeinterlaceEnabled, dvdBwdifEnabled, dvdDenoiseEnabled, next, dvdUpscaleEnabled, dvdUpscaleMode)
+                                    .onSuccess { dvdDeblockEnabled = next; refreshVideoInfo(mpv); DiagnosticsLogger.record("DVD_DEBLOCK", "enabled=" + next) }
+                                    .onFailure { DiagnosticsLogger.record("DVD_DEBLOCK_ERROR", it.message ?: "unknown") }
+                            } })
+                        }
+                        Divider()
+                        Text("DESENTRELAÇAMENTO", color = Color(0xFF63E4F2), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("YADIF • 2x campos", color = Color.White)
+                                Text("Desentrelaça conteúdo entrelaçado; saída por campo pode dobrar o FPS.", color = Color.LightGray, fontSize = 10.sp)
+                            }
+                            Switch(checked = dvdDeinterlaceEnabled, onCheckedChange = { next -> engine?.let { mpv ->
+                                val bwdif = if (next) false else dvdBwdifEnabled
+                                applyDvdVideoFilters(mpv, next, bwdif, dvdDenoiseEnabled, dvdDeblockEnabled, dvdUpscaleEnabled, dvdUpscaleMode)
+                                    .onSuccess { dvdDeinterlaceEnabled = next; dvdBwdifEnabled = bwdif; refreshVideoInfo(mpv); DiagnosticsLogger.record("DVD_YADIF", "enabled=" + next + ";bwdif=" + bwdif) }
+                                    .onFailure { DiagnosticsLogger.record("DVD_YADIF_ERROR", it.message ?: "unknown") }
+                            } })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("BWDIF • 2x campos", color = Color.White)
+                                Text("Alternativa mais avançada ao YADIF; saída por campo dobra o FPS.", color = Color.LightGray, fontSize = 10.sp)
+                            }
+                            Switch(checked = dvdBwdifEnabled, onCheckedChange = { next -> engine?.let { mpv ->
+                                val yadif = if (next) false else dvdDeinterlaceEnabled
+                                applyDvdVideoFilters(mpv, yadif, next, dvdDenoiseEnabled, dvdDeblockEnabled, dvdUpscaleEnabled, dvdUpscaleMode)
+                                    .onSuccess { dvdBwdifEnabled = next; dvdDeinterlaceEnabled = yadif; refreshVideoInfo(mpv); DiagnosticsLogger.record("DVD_BWDIF", "enabled=" + next + ";yadif=" + yadif) }
+                                    .onFailure { DiagnosticsLogger.record("DVD_BWDIF_ERROR", it.message ?: "unknown") }
+                            } })
                     }
                 },
                 confirmButton = { TextButton(onClick = { showDvdFiltersMenu = false }) { Text("FECHAR", color = Color(0xFF63E4F2)) } },
