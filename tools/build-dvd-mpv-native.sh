@@ -82,6 +82,12 @@ if [ "$component" = "dvdread" ]; then
   echo "=== dvdread pkg-config resolution ==="
   pkg-config --variable=pcfiledir libdvdcss
   pkg-config --libs libdvdcss
+  # Meson 1.13 resolves libdvdcss but emits its absolute .so path as the
+  # argument to -Wl,-rpath, so lld consumes the path as rpath instead of
+  # linking it. Add an explicit linker input after Meson dependency args.
+  export LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--no-as-needed -L$prefix_dir/usr/local/lib -ldvdcss"
+  echo "=== explicit dvdcss linker flags ==="
+  printf "%s\n" "$LDFLAGS"
 fi
 build=_build$ndk_suffix
 if [ "$1" = "clean" ]; then rm -rf "$build"; exit 0; fi
