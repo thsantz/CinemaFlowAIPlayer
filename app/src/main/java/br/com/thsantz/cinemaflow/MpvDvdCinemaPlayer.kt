@@ -78,6 +78,7 @@ internal fun MpvDvdCinemaPlayer(
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdBwdifEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeblockEnabled by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
@@ -143,6 +144,7 @@ internal fun MpvDvdCinemaPlayer(
             appendLine()
             appendLine("PROCESSAMENTO DVD")
             appendLine("Desentrelaçamento: ${if (dvdDeinterlaceEnabled) "YADIF • send_frame (cadência original)" else "Desativado"}")
+            appendLine("BWDIF com duplicação: ${if (dvdBwdifEnabled) "Ativo • send_field" else "Desativado"}")
             appendLine("Upscale: ${if (dvdUpscaleEnabled) "1920 × 1080 • Lanczos" else "Desativado"}")
             appendLine("Redução de ruído: ${if (dvdDenoiseEnabled) "HQDN3D • leve" else "Desativada"}")
             appendLine("Redução de blocos: ${if (dvdDeblockEnabled) "FFmpeg deblock • weak • bloco 8" else "Desativada"}")
@@ -290,6 +292,7 @@ internal fun MpvDvdCinemaPlayer(
                                     refreshVideoInfo(mpv)
                                     // All optional picture filters start disabled; the user enables them from the control bar.
                                     dvdDeinterlaceEnabled = false
+                                    dvdBwdifEnabled = false
                                     dvdDenoiseEnabled = false
                                     dvdDeblockEnabled = false
                                     dvdUpscaleEnabled = false
@@ -529,6 +532,61 @@ internal fun MpvDvdCinemaPlayer(
                     ) {
                         Text(if (dvdDeinterlaceEnabled) "YADIF: ON" else "YADIF: OFF",
                             color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdDeinterlaceEnabled
+                                val result = runCatching {
+                                    if (next) {
+                                        mpv.command(arrayOf("vf", "remove", "@dvd_bwdif"))
+                                        mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
+                                    } else mpv.command(arrayOf("vf", "remove", "@dvd_yadif"))
+                                }
+                                if (result.isSuccess) {
+                                    dvdDeinterlaceEnabled = next
+                                    if (next) dvdBwdifEnabled = false
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=$next; filter=yadif; mode=send_frame; cadence=original")
+                                } else DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdDeinterlaceEnabled) "YADIF: ON" else "YADIF: OFF",
+                            color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdBwdifEnabled
+                                val result = runCatching {
+                                    if (next) {
+                                        mpv.command(arrayOf("vf", "remove", "@dvd_yadif"))
+                                        mpv.command(arrayOf("vf", "add", "@dvd_bwdif:lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]"))
+                                    } else mpv.command(arrayOf("vf", "remove", "@dvd_bwdif"))
+                                }
+                                if (result.isSuccess) {
+                                    dvdBwdifEnabled = next
+                                    if (next) dvdDeinterlaceEnabled = false
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=$next; filter=bwdif; mode=send_field; cadence=doubled")
+                                } else {
+                                    Toast.makeText(context, "Não foi possível aplicar BWDIF", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_BWDIF_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdBwdifEnabled) "BWDIF 2X: ON" else "BWDIF 2X: OFF",
+                            color = if (dvdBwdifEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     TextButton(
