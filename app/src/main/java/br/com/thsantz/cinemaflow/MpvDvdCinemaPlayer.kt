@@ -815,9 +815,9 @@ private data class MpvTrackInfo(val id: Int, val label: String, val selected: Bo
 
 
 /**
- * Rebuild MPV's live video-filter property as one deterministic chain.
- * The PEK-TV MPV wrapper uses setPropertyString("af", ...) for live filter
- * updates; the same native property mechanism is used here for "vf".
+ * Replace MPV's live video-filter chain through the documented vf command.
+ * vf is an object-list property; setting it as a scalar string can report
+ * success without creating the requested filter list on some libmpv builds.
  */
 private fun applyDvdVideoFilters(
     mpv: MPVLib,
@@ -836,10 +836,24 @@ private fun applyDvdVideoFilters(
         if (upscale) add("lavfi=[scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos]")
     }
     val chain = filters.joinToString(",")
-    // Empty string clears all optional filters. State is updated by the caller
-    // only after MPVLib's property setter returns without throwing.
-    mpv.setPropertyString("vf", chain)
-    DiagnosticsLogger.record("DVD_FILTER_CHAIN", "property=vf; filters=${filters.joinToString("|").ifBlank { "none" }}; length=${chain.length}")
+    // "vf set" replaces the complete chain; an empty argument clears it.
+    mpv.command(arrayOf("vf", "set", chain))
+    val readback = mpv.getPropertyString("vf").orEmpty()
+    val expectedNames = buildList {
+        if (yadif) add("yadif")
+        if (bwdif) add("bwdif")
+        if (denoise) add("hqdn3d")
+        if (deblock) add("deblock")
+        if (upscale) add("scale")
+    }
+    val missing = expectedNames.filterNot { readback.contains(it, ignoreCase = true) }
+    DiagnosticsLogger.record(
+        "DVD_FILTER_CHAIN",
+        "method=vf-set; requested=${filters.joinToString("|").ifBlank { "none" }}; readback=${readback.take(500)}; missing=${missing.joinToString(",").ifBlank { "none" }}"
+    )
+    check(missing.isEmpty()) {
+        "MPV não confirmou os filtros: ${missing.joinToString(", ")}; retorno vf=${readback.ifBlank { "(vazio)" }}"
+    }
 }
 
 
