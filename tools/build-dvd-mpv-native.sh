@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+WORK="${RUNNER_TEMP:-$ROOT/.work}/cinemaflow-mpv-native"
+MPV_ANDROID_COMMIT="fdf74f6830c47dbaa8a22ac79726e8303f1db5af"
+MPV_COMMIT="b0841e8c4d156b8403dc1876c4cbd9011eb583f3"
+DAV1D_COMMIT="362bc1138228390a0a521ecf3af18b23c6afeb9e"
+LIBASS_COMMIT="b2fe9d8770678a7b5271387d38c20657ebf3429a"
+LIBPLACEBO_COMMIT="3330a515d62139259c26239014f286e233bd3a5c"
+BASE_AAR_URL="https://raw.githubusercontent.com/Pek-Industries/PEK-TV/0e668c18cd4f52910aa232086e7c075a30fb5b4f/android/app/libs/libmpv-release.aar"
+BASE_AAR_SHA1="5f7188cbbe87f0819e5087c8c935315734f8134c"
+OUT="$ROOT/app/build/third-party/libmpv-release.aar"
+
+rm -rf "$WORK"
+mkdir -p "$WORK"
+git clone --filter=blob:none https://github.com/mpv-android/mpv-android.git "$WORK/mpv-android"
+git -C "$WORK/mpv-android" checkout --detach "$MPV_ANDROID_COMMIT"
+
+MPV_ROOT="$WORK/mpv-android"
+cd "$MPV_ROOT/buildscripts"
+IN_CI=1 ./download.sh
+
+# Pin the native stack to the upstream mpv-android 2026-09 release set.
+git -C deps/mpv fetch --depth=1 https://github.com/mpv-player/mpv.git "$MPV_COMMIT"
+git -C deps/mpv checkout --detach "$MPV_COMMIT"
+git -C deps/dav1d fetch --depth=1 origin "$DAV1D_COMMIT"
+git -C deps/dav1d checkout --detach "$DAV1D_COMMIT"
+git -C deps/libass fetch --depth=1 origin "$LIBASS_COMMIT"
+git -C deps/libass checkout --detach "$LIBASS_COMMIT"
+git -C deps/libplacebo fetch --depth=1 origin "$LIBPLACEBO_COMMIT"
+git -C deps/libplacebo checkout --detach "$LIBPLACEBO_COMMIT"
+git -C deps/libplacebo submodule update --init --recursive
+
+# Add VideoLAN's DVD navigation stack to the upstream cross-build.
+fetch_tar() {
+  local url="$1" dest="$2"
+  mkdir -p "$dest"
+  curl -fsSL --retry 3 "$url" | tar -xJ --strip-components=1 -C "$dest"
+}
+fetch_tar "https://download.videolan.org/videolan/libdvdcss/1.6.0/libdvdcss-1.6.0.tar.xz" deps/dvdcss
+fetch_tar "https://download.videolan.org/videolan/libdvdread/7.1.1/libdvdread-7.1.1.tar.xz" deps/dvdread
+fetch_tar "https://download.videolan.org/videolan/libdvdnav/7.0.0/libdvdnav-7.0.0.tar.xz" deps/dvdnav
+
+python3 - <<'PY'
+from pathlib import Path
+p = Path("include/depinfo.sh")
+s = p.read_text()
+old = "dep_mpv=(ffmpeg libass lua libplacebo curl)"
+new = "dep_dvdcss=()\ndep_dvdread=(dvdcss)\ndep_dvdnav=(dvdread)\ndep_mpv=(ffmpeg libass lua libplacebo curl dvdnav)"
+if old not in s:
+    raise SystemExit("Could not patch mpv dependency graph")
+p.write_text(s.replace(old, new, 1))
+
+p = Path("scripts/ffmpeg.sh")
+s = p.read_text()
+needle = "\t--enable-muxer=mov,matroska,mpegts"
+if needle not in s:
+    raise SystemExit("Could not locate FFmpeg configure options")
+s = s.replace(needle, needle + "\n\t--enable-avfilter --enable-filter=hqdn3d,deblock,yadif,bwdif", 1)
+p.write_text(s)
+
+p = Path("scripts/mpv.sh")
+s = p.read_text()
+needle = "\t-Dlibmpv=true -Dcplayer=false \\"
+if needle not in s:
+    raise SystemExit("Could not locate mpv Meson options")
+s = s.replace(needle, "\t-Dlibmpv=true -Dcplayer=false -Ddvdnav=enabled \\", 1)
+p.write_text(s)
+PY
+
+write_meson_builder() {
+  local name="$1" options="$2"
+  cat > "scripts/$name.sh" <<EOF
+#!/bin/bash -e
+. ../../include/path.sh
+build=_build\$ndk_suffix
+if [ "\$1" = "clean" ]; then rm -rf "\$build"; exit 0; fi
+if [ "\$1" != "build" ]; then exit 255; fi
+unset CC CXX
+meson setup "\$build" --cross-file "\$prefix_dir/crossfile.txt" --default-library=shared $options
+ninja -C "\$build" -j\$cores
+DESTDIR="\$prefix_dir" ninja -C "\$build" install
+EOF
+  chmod +x "scripts/$name.sh"
+}
+write_meson_builder "dvdcss" "-Denable_docs=false -Denable_examples=false"
+write_meson_builder "dvdread" "-Denable_docs=false -Dlibdvdcss=enabled"
+write_meson_builder "dvdnav" "-Denable_docs=false"
+
+./buildall.sh --arch arm64 mpv
+
+PREFIX="$MPV_ROOT/buildscripts/prefix/arm64"
+FFMPEG_CONFIG="$MPV_ROOT/buildscripts/deps/ffmpeg/_build_arm64/config.h"
+MPV_LOG="$MPV_ROOT/buildscripts/deps/mpv/_build_arm64/meson-logs/meson-log.txt"
+for filter in HQDN3D DEBLOCK YADIF BWDIF; do
+  grep -Eq "^#define CONFIG_${filter}_FILTER 1" "$FFMPEG_CONFIG" || {
+    echo "FFmpeg filter ${filter} was not built" >&2
+    exit 1
+  }
+done
+grep -q "Run-time dependency dvdnav found: YES" "$MPV_LOG" || {
+  echo "MPV was built without libdvdnav" >&2
+  exit 1
+}
+test -f "$PREFIX/lib/libmpv.so"
+test -f "$PREFIX/lib/libdvdnav.so"
+test -f "$PREFIX/lib/libdvdread.so"
+test -f "$PREFIX/lib/libdvdcss.so"
+test -f "$PREFIX/lib/libavfilter.so"
+
+# Reuse the proven Kotlin/JNI wrapper from the DVD-enabled AAR, replacing only
+# the native engine and its dependency set with the newly built MPV/FFmpeg.
+mkdir -p "$WORK/base" "$WORK/aar"
+curl -fsSL --retry 3 "$BASE_AAR_URL" -o "$WORK/base/libmpv-release.aar"
+printf '%s  %s\n' "$BASE_AAR_SHA1" "$WORK/base/libmpv-release.aar" | sha1sum -c -
+unzip -q "$WORK/base/libmpv-release.aar" -d "$WORK/aar"
+JNI="$WORK/aar/jni/arm64-v8a"
+test -f "$JNI/libplayer.so" || { echo "Base AAR is missing libplayer.so" >&2; exit 1; }
+find "$JNI" -maxdepth 1 -type f -name '*.so' ! -name 'libplayer.so' -delete
+for so in "$PREFIX"/lib/*.so; do
+  [ -e "$so" ] || continue
+  cp -L "$so" "$JNI/$(basename "$so")"
+done
+NDK="$MPV_ROOT/buildscripts/sdk/android-ndk-r30"
+cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
+
+for lib in libmpv.so libavfilter.so libavcodec.so libavformat.so libavutil.so libswscale.so libswresample.so libdvdnav.so libdvdread.so libdvdcss.so libplayer.so libc++_shared.so; do
+  test -s "$JNI/$lib" || { echo "AAR is missing $lib" >&2; exit 1; }
+done
+
+mkdir -p "$(dirname "$OUT")"
+rm -f "$OUT"
+(cd "$WORK/aar" && zip -qr "$OUT" .)
+sha256sum "$OUT" | awk '{print $1}' > "$OUT.sha256"
+unzip -t "$OUT" >/dev/null
+echo "Built MPV 0.42.0 + DVD menu navigation + FFmpeg filters."
+echo "AAR: $OUT"
+echo "SHA256: $(cat "$OUT.sha256")"
