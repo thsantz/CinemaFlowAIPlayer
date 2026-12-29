@@ -507,7 +507,7 @@ internal fun MpvDvdCinemaPlayer(
                         listOf("left", "up", "down", "right", "select", "prev").forEach { action ->
                             TextButton(
                                 onClick = {
-                                    runCatching { engine?.command(arrayOf("discnav", action)) }
+                                    runCatching { error("DVD navigation unsupported by bundled libmpv") }
                                         .onSuccess { DiagnosticsLogger.record("DVD_DISC_NAV", "action=$action;backend=MPV") }
                                         .onFailure { DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=$action;${it.stackTraceToString()}") }
                                 },
@@ -534,7 +534,7 @@ internal fun MpvDvdCinemaPlayer(
                         Button(
                             onClick = {
                                 val started = android.os.SystemClock.elapsedRealtime()
-                                runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                runCatching { error("DVD menu unsupported by bundled libmpv") }
                                     .onSuccess {
                                         status = "Solicitando menu principal do DVD…"
                                         DiagnosticsLogger.record("DVD_DISC_NAV", "action=menu;elapsedMs=${android.os.SystemClock.elapsedRealtime() - started};backend=MPV")
@@ -550,11 +550,11 @@ internal fun MpvDvdCinemaPlayer(
                         ) {
                             Icon(Icons.Default.Menu, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("MENU PRINCIPAL", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("MENU NÃO SUPORTADO", fontWeight = FontWeight.Bold, fontSize = 10.sp)
                         }
                         OutlinedButton(
                             onClick = {
-                                runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
+                                runCatching { error("DVD title menu unsupported by bundled libmpv") }
                                     .onSuccess {
                                         status = "Solicitando menu de títulos…"
                                         DiagnosticsLogger.record("DVD_DISC_NAV", "action=title-menu;backend=MPV")
@@ -567,7 +567,7 @@ internal fun MpvDvdCinemaPlayer(
                             enabled = loaded,
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                        ) { Text("MENU DE TÍTULOS", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        ) { Text("TÍTULOS NÃO SUPORTADOS", fontWeight = FontWeight.Bold, fontSize = 10.sp) }
                     }
                 }
                 Row(
@@ -621,7 +621,7 @@ internal fun MpvDvdCinemaPlayer(
                         enabled = loaded,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text(if (dvdDeinterlaceEnabled) "YADIF: ON" else "YADIF: OFF",
+                        Text("YADIF: INDISPONÍVEL",
                             color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
@@ -649,7 +649,7 @@ internal fun MpvDvdCinemaPlayer(
                         enabled = loaded,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text(if (dvdBwdifEnabled) "BWDIF 2X: ON" else "BWDIF 2X: OFF",
+                        Text("BWDIF 2X: INDISPONÍVEL",
                             color = if (dvdBwdifEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
