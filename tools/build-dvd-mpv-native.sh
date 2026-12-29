@@ -78,6 +78,16 @@ write_meson_builder() {
 # Ensure dependent Meson builds resolve the staged cross-compiled libraries
 # and their normalized pkg-config metadata, rather than host/stale .pc files.
 export PKG_CONFIG_PATH="$prefix_dir/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+if [ "$component" = "dvdnav" ]; then
+  echo "=== dvdnav pkg-config resolution ==="
+  pkg-config --variable=pcfiledir dvdread
+  pkg-config --libs dvdread
+  # Meson emits the absolute libdvdread.so path as an rpath argument in this
+  # Android cross build. Supply libdvdread as an explicit linker input.
+  export LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--no-as-needed -L$prefix_dir/usr/local/lib -ldvdread"
+  echo "=== explicit dvdread linker flags ==="
+  echo "$LDFLAGS"
+fi
 if [ "$component" = "dvdread" ]; then
   echo "=== dvdread pkg-config resolution ==="
   pkg-config --variable=pcfiledir libdvdcss
