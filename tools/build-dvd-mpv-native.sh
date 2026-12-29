@@ -8,6 +8,7 @@ MPV_COMMIT="b0841e8c4d156b8403dc1876c4cbd9011eb583f3"
 DAV1D_COMMIT="362bc1138228390a0a521ecf3af18b23c6afeb9e"
 LIBASS_COMMIT="b2fe9d8770678a7b5271387d38c20657ebf3429a"
 LIBPLACEBO_COMMIT="3330a515d62139259c26239014f286e233bd3a5c"
+LIBMPV_ANDROID_COMMIT="d36e3ce544d43d109941bccb61ba1b132676baf2"
 BASE_AAR_URL="https://raw.githubusercontent.com/Pek-Industries/PEK-TV/0e668c18cd4f52910aa232086e7c075a30fb5b4f/android/app/libs/libmpv-release.aar"
 BASE_AAR_SHA1="5f7188cbbe87f0819e5087c8c935315734f8134c"
 OUT="$ROOT/app/build/third-party/libmpv-release.aar"
@@ -109,20 +110,37 @@ test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
 test -f "$PREFIX/lib/libavfilter.so"
 
-# Reuse the proven Kotlin/JNI wrapper from the DVD-enabled AAR, replacing only
-# the native engine and its dependency set with the newly built MPV/FFmpeg.
+# Rebuild the JNI bridge against this exact MPV/FFmpeg ABI instead of reusing
+# an older bridge that may have stale FFmpeg SONAME dependencies.
+LIBMPV_ANDROID="$WORK/libmpv-android"
+git clone --filter=blob:none https://github.com/jarnedemeulemeester/libmpv-android.git "$LIBMPV_ANDROID"
+git -C "$LIBMPV_ANDROID" checkout --detach "$LIBMPV_ANDROID_COMMIT"
+mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
+cp -L "$PREFIX/lib/libmpv.so" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
+mkdir -p "$LIBMPV_ANDROID/buildscripts/prefix/arm64-v8a"
+cp -a "$PREFIX/." "$LIBMPV_ANDROID/buildscripts/prefix/arm64-v8a/"
+NDK="$MPV_ROOT/buildscripts/sdk/android-ndk-r30"
+cmake -S "$LIBMPV_ANDROID/libmpv/src/main/cpp" -B "$WORK/player-build" \
+  -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 -DANDROID_STL=c++_shared \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build "$WORK/player-build" --target player --parallel "$(nproc)"
+PLAYER_SO="$WORK/player-build/libplayer.so"
+test -s "$PLAYER_SO" || { echo "JNI bridge build did not produce libplayer.so" >&2; exit 1; }
+
+# Reuse only the proven Kotlin API/classes from the DVD-enabled AAR.
 mkdir -p "$WORK/base" "$WORK/aar"
 curl -fsSL --retry 3 "$BASE_AAR_URL" -o "$WORK/base/libmpv-release.aar"
 printf '%s  %s\n' "$BASE_AAR_SHA1" "$WORK/base/libmpv-release.aar" | sha1sum -c -
 unzip -q "$WORK/base/libmpv-release.aar" -d "$WORK/aar"
 JNI="$WORK/aar/jni/arm64-v8a"
 test -f "$JNI/libplayer.so" || { echo "Base AAR is missing libplayer.so" >&2; exit 1; }
-find "$JNI" -maxdepth 1 -type f -name '*.so' ! -name 'libplayer.so' -delete
+find "$JNI" -maxdepth 1 -type f -name '*.so' -delete
 for so in "$PREFIX"/lib/*.so; do
   [ -e "$so" ] || continue
   cp -L "$so" "$JNI/$(basename "$so")"
 done
-NDK="$MPV_ROOT/buildscripts/sdk/android-ndk-r30"
+cp "$PLAYER_SO" "$JNI/libplayer.so"
 cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
 
 for lib in libmpv.so libavfilter.so libavcodec.so libavformat.so libavutil.so libswscale.so libswresample.so libdvdnav.so libdvdread.so libdvdcss.so libplayer.so libc++_shared.so; do
