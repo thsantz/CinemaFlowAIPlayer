@@ -30,7 +30,7 @@ jobs:
       - name: Install native MPV build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build pkg-config nasm yasm autoconf automake libtool libtool-bin gettext python3 cmake
+          sudo apt-get install -y meson ninja-build pkg-config nasm yasm autoconf automake libtool libtool-bin gettext python3 cmake patchelf
 
       - name: Build DVD-capable MPV 0.42 and FFmpeg filters
         run: bash tools/build-dvd-mpv-native.sh
