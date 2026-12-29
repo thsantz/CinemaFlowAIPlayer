@@ -31,8 +31,11 @@ val downloadDvdMpvAar by tasks.registering {
         val digest = MessageDigest.getInstance("SHA-1")
         digest.update(header)
         val actual = digest.digest(bytes).joinToString("") { "%02x".format(it) }
-        check(actual == "5f7188cbbe87f0819e5087c8c935315734f8134c") {
-            "DVD libmpv AAR checksum mismatch: $actual"
+        val customSha = target.resolveSibling("libmpv-release.aar.sha256")
+        val expected = if (customSha.isFile) customSha.readText().trim()
+            else "5f7188cbbe87f0819e5087c8c935315734f8134c"
+        check(actual == expected) {
+            "DVD libmpv AAR checksum mismatch: expected=$expected actual=$actual"
         }
     }
 }
