@@ -3,6 +3,7 @@ package br.com.thsantz.cinemaflow
 import android.app.Activity
 import android.net.Uri
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.SurfaceHolder
@@ -83,6 +84,7 @@ internal fun MpvDvdCinemaPlayer(
     var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeblockEnabled by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
+    var lastFpsDiagnosticAt by remember(uri) { mutableLongStateOf(0L) }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
 
@@ -301,8 +303,14 @@ internal fun MpvDvdCinemaPlayer(
                             "time-pos" -> if (!scrubbing) position = value.toFloat().coerceAtLeast(0f)
                             "duration" -> duration = value.toFloat().coerceAtLeast(0f)
                             "estimated-vf-fps" -> {
-                                DiagnosticsLogger.record("DVD_OUTPUT_FPS", "estimatedVfFps=${String.format(Locale.ROOT, "%.3f", value)}")
-                                engine?.let { refreshVideoInfo(it) }
+                                // Throttle frequent MPV updates so FPS samples cannot evict
+                                // DVD navigation and error events from the diagnostic history.
+                                val now = SystemClock.elapsedRealtime()
+                                if (now - lastFpsDiagnosticAt >= 2_000L) {
+                                    lastFpsDiagnosticAt = now
+                                    DiagnosticsLogger.record("DVD_OUTPUT_FPS", "estimatedVfFps=${String.format(Locale.ROOT, "%.3f", value)};sampleIntervalMs=2000")
+                                    engine?.let { refreshVideoInfo(it) }
+                                }
                             }
                         }
                     }
