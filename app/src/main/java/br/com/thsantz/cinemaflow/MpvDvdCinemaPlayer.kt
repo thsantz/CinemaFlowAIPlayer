@@ -300,9 +300,10 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
                         mpv.setOptionString("hwdec", "mediacodec-copy")
-                        // BWDIF outputs one progressive frame per field: NTSC DVD 29.97i
-                        // becomes ~59.94p and PAL 25i becomes 50p. Progressive frames pass through.
-                        mpv.setOptionString("vf", "lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
+                        // Use YADIF for broader libavfilter compatibility on Android DVD surfaces.
+                        // send_field doubles interlaced cadence: NTSC ~59.94p, PAL 50p.
+                        // Progressive frames are passed through unchanged.
+                        mpv.setOptionString("vf", "lavfi=[yadif=mode=send_field:parity=auto:deint=interlaced]")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -324,7 +325,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; deinterlace=auto(bwdif)")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; deinterlace=yadif(send_field)")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
