@@ -68,6 +68,16 @@ if needle not in s:
     raise SystemExit("Could not locate mpv Meson options")
 s = s.replace(needle, "\t-Dlibmpv=true -Dcplayer=false -Ddvdnav=enabled \\", 1)
 p.write_text(s)
+
+# mbedTLS is linked statically into libcurl, which is then linked into
+# shared libmpv.so. Force PIC for the mbedTLS archive in this Android build.
+p = Path("scripts/mbedtls.sh")
+s = p.read_text()
+needle = "make -j$cores no_test"
+if needle not in s:
+    raise SystemExit("Could not locate mbedTLS build command")
+s = s.replace(needle, 'CFLAGS="${CFLAGS:+$CFLAGS }-fPIC" make -j$cores no_test', 1)
+p.write_text(s)
 PY
 
 write_meson_builder() {
