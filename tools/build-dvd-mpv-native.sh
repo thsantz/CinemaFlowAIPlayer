@@ -86,7 +86,7 @@ EOF
 }
 write_meson_builder "dvdcss" "-Denable_docs=false -Denable_examples=false"
 write_meson_builder "dvdread" "-Denable_docs=false -Dlibdvdcss=enabled"
-write_meson_builder "dvdnav" "-Denable_docs=false"
+write_meson_builder "dvdnav" ""
 
 ./buildall.sh --arch arm64 mpv
 
