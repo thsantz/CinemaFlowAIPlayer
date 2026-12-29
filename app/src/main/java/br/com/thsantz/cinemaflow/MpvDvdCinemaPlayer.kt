@@ -455,8 +455,19 @@ internal fun MpvDvdCinemaPlayer(
         // This Compose hit target is above the video and below the control panels,
         // so taps on buttons remain clickable while taps on the picture can select a DVD item.
         Box(
-            Modifier.fillMaxSize().pointerInput(controls) {
-                detectTapGestures { controls = true }
+            Modifier.fillMaxSize().pointerInput(controls, loaded, dvdMenuActive) {
+                detectTapGestures { offset ->
+                    controls = true
+                    if (loaded && dvdMenuActive) {
+                        val x = (offset.x / size.width).coerceIn(0f, 1f)
+                        val y = (offset.y / size.height).coerceIn(0f, 1f)
+                        val xs = String.format(Locale.US, "%.4f", x)
+                        val ys = String.format(Locale.US, "%.4f", y)
+                        runCatching { engine?.command(arrayOf("discnav", "mouse-click", xs, ys)) }
+                            .onSuccess { DiagnosticsLogger.record("DVD_TOUCH_NAV", "action=mouse-click;x=$xs;y=$ys") }
+                            .onFailure { DiagnosticsLogger.record("DVD_TOUCH_NAV_ERROR", it.stackTraceToString()) }
+                    }
+                }
             }
         )
         if (!loaded) CircularProgressIndicator(
@@ -481,13 +492,50 @@ internal fun MpvDvdCinemaPlayer(
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
                 if (isoMode) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("left", "up", "down", "right", "select", "prev").forEach { action ->
+                            TextButton(
+                                onClick = {
+                                    runCatching { engine?.command(arrayOf("discnav", action)) }
+                                        .onSuccess { DiagnosticsLogger.record("DVD_DISC_NAV", "action=$action;backend=MPV") }
+                                        .onFailure { DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=$action;${it.stackTraceToString()}") }
+                                },
+                                enabled = loaded,
+                                contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    when (action) {
+                                        "left" -> "←"
+                                        "up" -> "↑"
+                                        "down" -> "↓"
+                                        "right" -> "→"
+                                        "select" -> "OK"
+                                        else -> "VOLTAR"
+                                    },
+                                    color = if (action == "select") Color(0xFF63E4F2) else Color.White,
+                                    fontSize = if (action == "prev") 9.sp else 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                // This MPV build can play DVD titles but has no interactive
-                                // DVD-menu implementation. Switch to LibVLC's dvdnav backend.
-                                DiagnosticsLogger.record("DVD_MENU_BACKEND_SWITCH", "target=LibVLC; reason=MPV_AAR_has_no_disc_menu_navigation")
-                                onTestLibVlc()
+                                val started = android.os.SystemClock.elapsedRealtime()
+                                runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                    .onSuccess {
+                                        status = "Solicitando menu principal do DVD…"
+                                        DiagnosticsLogger.record("DVD_DISC_NAV", "action=menu;elapsedMs=${android.os.SystemClock.elapsedRealtime() - started};backend=MPV")
+                                    }
+                                    .onFailure {
+                                        DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=menu;${it.stackTraceToString()}")
+                                        status = "Falha ao abrir menu do DVD"
+                                    }
                             },
                             enabled = loaded,
                             modifier = Modifier.weight(1f),
@@ -495,17 +543,24 @@ internal fun MpvDvdCinemaPlayer(
                         ) {
                             Icon(Icons.Default.Menu, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("MENU DVD • LIBVLC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("MENU PRINCIPAL", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                         OutlinedButton(
                             onClick = {
-                                DiagnosticsLogger.record("DVD_TITLE_MENU_BACKEND_SWITCH", "target=LibVLC; reason=MPV_AAR_has_no_disc_menu_navigation")
-                                onTestLibVlc()
+                                runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
+                                    .onSuccess {
+                                        status = "Solicitando menu de títulos…"
+                                        DiagnosticsLogger.record("DVD_DISC_NAV", "action=title-menu;backend=MPV")
+                                    }
+                                    .onFailure {
+                                        DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=title-menu;${it.stackTraceToString()}")
+                                        status = "Falha ao abrir menu de títulos"
+                                    }
                             },
                             enabled = loaded,
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                        ) { Text("NAVEGAÇÃO DVD", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        ) { Text("MENU DE TÍTULOS", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                     }
                 }
                 Row(
