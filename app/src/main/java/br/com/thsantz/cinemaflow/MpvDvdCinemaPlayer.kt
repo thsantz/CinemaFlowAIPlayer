@@ -79,6 +79,7 @@ internal fun MpvDvdCinemaPlayer(
     var dvdMenuActive by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdUpscaleMode by remember(uri) { mutableStateOf("lanczos") }
     var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(false) }
     var dvdBwdifEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
@@ -152,7 +153,7 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("PROCESSAMENTO DVD")
             appendLine("Desentrelaçamento YADIF: indisponível nesta build (filtro ausente)")
             appendLine("BWDIF 2X: indisponível nesta build (filtro ausente)")
-            appendLine("Upscale: ${if (dvdUpscaleEnabled) "Lanczos no renderizador MPV • tamanho da superfície" else "Desativado"}")
+            appendLine("Upscale: ${if (dvdUpscaleEnabled) "${dvdUpscaleMode.uppercase(Locale.ROOT)} no renderizador GPU • até 1080p" else "Desativado • perfil ${dvdUpscaleMode.uppercase(Locale.ROOT)} selecionado"}")
             appendLine("Redução de ruído: ${if (dvdDenoiseEnabled) "HQDN3D • leve" else "Desativada"}")
             appendLine("Deband GPU: ${if (dvdDebandEnabled) "Ativado • 1 passagem • intensidade suave" else "Desativado"}")
             appendLine("Nitidez GPU: ${if (dvdSharpenEnabled) "Ativada • 0,15" else "Desativada"}")
@@ -665,7 +666,8 @@ internal fun MpvDvdCinemaPlayer(
                                 val result = applyDvdVideoFilters(
                                     mpv, yadif = next, bwdif = false,
                                     denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
-                                    upscale = dvdUpscaleEnabled
+                                    upscale = dvdUpscaleEnabled,
+                                    upscaleMode = dvdUpscaleMode
                                 )
                                 if (result.isSuccess) {
                                     dvdDeinterlaceEnabled = next
@@ -693,7 +695,8 @@ internal fun MpvDvdCinemaPlayer(
                                 val result = applyDvdVideoFilters(
                                     mpv, yadif = false, bwdif = next,
                                     denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
-                                    upscale = dvdUpscaleEnabled
+                                    upscale = dvdUpscaleEnabled,
+                                    upscaleMode = dvdUpscaleMode
                                 )
                                 if (result.isSuccess) {
                                     dvdBwdifEnabled = next
@@ -720,7 +723,8 @@ internal fun MpvDvdCinemaPlayer(
                                 val next = !dvdDenoiseEnabled
                                 val result = applyDvdVideoFilters(
                                     mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = next, deblock = dvdDeblockEnabled, upscale = dvdUpscaleEnabled
+                                    denoise = next, deblock = dvdDeblockEnabled, upscale = dvdUpscaleEnabled,
+                                    upscaleMode = dvdUpscaleMode
                                 )
                                 if (result.isSuccess) {
                                     dvdDenoiseEnabled = next
@@ -746,7 +750,8 @@ internal fun MpvDvdCinemaPlayer(
                                 val next = !dvdDeblockEnabled
                                 val result = applyDvdVideoFilters(
                                     mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = dvdDenoiseEnabled, deblock = next, upscale = dvdUpscaleEnabled
+                                    denoise = dvdDenoiseEnabled, deblock = next, upscale = dvdUpscaleEnabled,
+                                    upscaleMode = dvdUpscaleMode
                                 )
                                 if (result.isSuccess) {
                                     dvdDeblockEnabled = next
@@ -772,12 +777,13 @@ internal fun MpvDvdCinemaPlayer(
                                 val next = !dvdUpscaleEnabled
                                 val result = applyDvdVideoFilters(
                                     mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled, upscale = next
+                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled, upscale = next,
+                                    upscaleMode = dvdUpscaleMode
                                 )
                                 if (result.isSuccess) {
                                     dvdUpscaleEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "commandSent=true; target=1920x1080; algorithm=lanczos")
+                                    DiagnosticsLogger.record("DVD_UPSCALE", "commandSent=true; target=1920x1080; algorithm=$dvdUpscaleMode")
                                 } else {
                                     Toast.makeText(context, "MPV recusou o upscale Lanczos", Toast.LENGTH_SHORT).show()
                                     DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
@@ -788,8 +794,37 @@ internal fun MpvDvdCinemaPlayer(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            if (dvdUpscaleEnabled) "UPSCALE 1080P • LANCZOS: ON" else "UPSCALE 1080P: OFF",
+                            if (dvdUpscaleEnabled) "UPSCALE 1080P • ${dvdUpscaleMode.uppercase(Locale.ROOT)}: ON" else "UPSCALE 1080P: OFF",
                             color = if (dvdUpscaleEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val nextMode = if (dvdUpscaleMode == "lanczos") "ewa_lanczos" else "lanczos"
+                                val result = runCatching {
+                                    if (dvdUpscaleEnabled) mpv.setPropertyString("scale", nextMode)
+                                    nextMode
+                                }
+                                result.onSuccess { selected ->
+                                    dvdUpscaleMode = selected
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=$selected; active=$dvdUpscaleEnabled; renderer=vo-gpu")
+                                }.onFailure {
+                                    Toast.makeText(context, "Não foi possível alterar o algoritmo de upscale", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM_ERROR", it.message ?: it.javaClass.simpleName)
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            "ALGORITMO: ${dvdUpscaleMode.uppercase(Locale.ROOT)}",
+                            color = Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -975,7 +1010,8 @@ private fun applyDvdVideoFilters(
     bwdif: Boolean,
     denoise: Boolean,
     deblock: Boolean,
-    upscale: Boolean
+    upscale: Boolean,
+    upscaleMode: String = "lanczos"
 ): Result<String> = runCatching {
     require(!(yadif && bwdif)) { "YADIF e BWDIF são mutuamente exclusivos" }
     val filters = buildList {
@@ -988,7 +1024,8 @@ private fun applyDvdVideoFilters(
         DiagnosticsLogger.record("DVD_DEINTERLACE_UNAVAILABLE", "requestedYadif=$yadif; requestedBwdif=$bwdif; reason=FFmpeg filters missing in bundled libmpv")
     }
     // Use MPV's renderer scaler; this does not depend on FFmpeg's lavfi scale filter.
-    mpv.setPropertyString("scale", if (upscale) "lanczos" else "spline36")
+    require(upscaleMode == "lanczos" || upscaleMode == "ewa_lanczos") { "Algoritmo de upscale inválido" }
+    mpv.setPropertyString("scale", if (upscale) upscaleMode else "spline36")
     val chain = filters.joinToString(",")
     // MPV's vf is an object-list property (MPV_FORMAT_NODE), not a string.
     // The wrapper's getPropertyString("vf") always requests MPV_FORMAT_STRING,
@@ -998,7 +1035,7 @@ private fun applyDvdVideoFilters(
     mpv.command(arrayOf("vf", "set", chain))
     DiagnosticsLogger.record(
         "DVD_FILTER_COMMAND",
-        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) "lanczos" else "spline36"}; deinterlaceUnavailable=${yadif || bwdif}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
+        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) upscaleMode else "spline36"}; deinterlaceUnavailable=${yadif || bwdif}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
     )
     chain
 }
