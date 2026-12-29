@@ -720,12 +720,12 @@ internal fun MpvDvdCinemaPlayer(
                         Text("ESCALONAMENTO / UPSCALE", color = Color(0xFF63E4F2), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Upscale para até 1080p", color = Color.White)
-                                Text("Usa o escalador da GPU do MPV.", color = Color.LightGray, fontSize = 10.sp)
+                                Text("Escalonamento de alta qualidade", color = Color.White)
+                                Text("Aplica o algoritmo escolhido ao redimensionar para a tela.", color = Color.LightGray, fontSize = 10.sp)
                             }
                             Switch(checked = dvdUpscaleEnabled, onCheckedChange = { next ->
                                 engine?.let { mpv ->
-                                    val result = applyDvdVideoFilters(mpv, false, false, false, false, next, dvdUpscaleMode)
+                                    val result = applyDvdVideoFilters(mpv, dvdDeinterlaceEnabled, dvdBwdifEnabled, dvdDenoiseEnabled, dvdDeblockEnabled, next, dvdUpscaleMode)
                                     if (result.isSuccess) dvdUpscaleEnabled = next
                                     else Toast.makeText(context, "Não foi possível ativar o upscale", Toast.LENGTH_SHORT).show()
                                     refreshVideoInfo(mpv)
