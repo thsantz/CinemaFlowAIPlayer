@@ -87,7 +87,13 @@ object DiagnosticsLogger {
                     "[DVD_ISO_ALL_ENGINES_FAILED]", "[DVD_MENU]", "[DVD_TITLE]",
                     "[LIBVLC_NATIVE_LOG]", "[LIBVLC_EVENT]", "[LIBVLC_DVD_NAV]"
                 ).any(line::contains)
-                compact.take(if (diagnosticDetail) 2600 else 300)
+                compact.take(
+                    when {
+                        line.contains("[FATAL_CRASH]") -> 16_000
+                        diagnosticDetail -> 3_200
+                        else -> 300
+                    }
+                )
             }
         val nativeLog = runCatching {
             File(context.cacheDir, "cinemaflow-libvlc.log")
