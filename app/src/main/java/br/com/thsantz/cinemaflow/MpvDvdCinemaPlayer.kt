@@ -151,8 +151,6 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("Canais: $channels • Amostragem: $sampleRate Hz")
             appendLine()
             appendLine("PROCESSAMENTO DVD")
-            appendLine("Desentrelaçamento YADIF: indisponível nesta build (filtro ausente)")
-            appendLine("BWDIF 2X: indisponível nesta build (filtro ausente)")
             appendLine("Upscale: ${if (dvdUpscaleEnabled) "${dvdUpscaleMode.uppercase(Locale.ROOT)} no renderizador GPU • até 1080p" else "Desativado • perfil ${dvdUpscaleMode.uppercase(Locale.ROOT)} selecionado"}")
             appendLine("Redução de ruído: ${if (dvdDenoiseEnabled) "HQDN3D • leve" else "Desativada"}")
             appendLine("Deband GPU: ${if (dvdDebandEnabled) "Ativado • 1 passagem • intensidade suave" else "Desativado"}")
@@ -545,45 +543,6 @@ internal fun MpvDvdCinemaPlayer(
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                val started = android.os.SystemClock.elapsedRealtime()
-                                runCatching { error("DVD menu unsupported by bundled libmpv") }
-                                    .onSuccess {
-                                        status = "Solicitando menu principal do DVD…"
-                                        DiagnosticsLogger.record("DVD_DISC_NAV", "action=menu;elapsedMs=${android.os.SystemClock.elapsedRealtime() - started};backend=MPV")
-                                    }
-                                    .onFailure {
-                                        DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=menu;${it.stackTraceToString()}")
-                                        status = "Falha ao abrir menu do DVD"
-                                    }
-                            },
-                            enabled = false,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF123746), contentColor = Color(0xFF63E4F2))
-                        ) {
-                            Icon(Icons.Default.Menu, null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("MENU NÃO SUPORTADO", fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                runCatching { error("DVD title menu unsupported by bundled libmpv") }
-                                    .onSuccess {
-                                        status = "Solicitando menu de títulos…"
-                                        DiagnosticsLogger.record("DVD_DISC_NAV", "action=title-menu;backend=MPV")
-                                    }
-                                    .onFailure {
-                                        DiagnosticsLogger.record("DVD_DISC_NAV_ERROR", "action=title-menu;${it.stackTraceToString()}")
-                                        status = "Falha ao abrir menu de títulos"
-                                    }
-                            },
-                            enabled = false,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                        ) { Text("TÍTULOS NÃO SUPORTADOS", fontWeight = FontWeight.Bold, fontSize = 10.sp) }
-                    }
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -697,64 +656,6 @@ internal fun MpvDvdCinemaPlayer(
                                     denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
                                     upscale = dvdUpscaleEnabled,
                                     upscaleMode = dvdUpscaleMode
-                                )
-                                if (result.isSuccess) {
-                                    dvdBwdifEnabled = next
-                                    dvdDeinterlaceEnabled = false
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "commandSent=true; filter=bwdif; mode=send_field; cadence=doubled; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou o filtro BWDIF", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_BWDIF_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
-                                }
-                            }
-                        },
-                        enabled = false,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text("BWDIF 2X: INDISPONÍVEL",
-                            color = if (dvdBwdifEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdDenoiseEnabled
-                                val result = applyDvdVideoFilters(
-                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = next, deblock = dvdDeblockEnabled, upscale = dvdUpscaleEnabled,
-                                    upscaleMode = dvdUpscaleMode
-                                )
-                                if (result.isSuccess) {
-                                    dvdDenoiseEnabled = next
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DENOISE", "commandSent=true; filter=hqdn3d")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou HQDN3D", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(if (dvdDenoiseEnabled) "DENOISE: ON" else "DENOISE",
-                            color = if (dvdDenoiseEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdDeblockEnabled
-                                val result = applyDvdVideoFilters(
-                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = dvdDenoiseEnabled, deblock = next, upscale = dvdUpscaleEnabled,
-                                    upscaleMode = dvdUpscaleMode
-                                )
-                                if (result.isSuccess) {
-                                    dvdDeblockEnabled = next
                                     refreshVideoInfo(mpv)
                                     DiagnosticsLogger.record("DVD_DEBLOCK", "commandSent=true; filter=deblock")
                                 } else {
@@ -1059,3 +960,4 @@ private fun formatDvdTime(seconds: Float): String {
     val total = seconds.toInt().coerceAtLeast(0)
     return String.format(Locale.ROOT, "%02d:%02d", total / 60, total % 60)
 }
+
