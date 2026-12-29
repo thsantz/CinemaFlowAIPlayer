@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -416,28 +417,29 @@ internal fun MpvDvdCinemaPlayer(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // SurfaceView is only the video surface. Do not consume every touch here:
+        // it sits underneath the Compose controls and previously swallowed their taps.
         AndroidView(factory = {
             surface.apply {
-                isClickable = true
-                setOnTouchListener { view, event ->
-                    if (controls && isoMode && loaded && dvdNavigationVisible) {
-                        // mpv discnav mouse coordinates are normalized to 0..1.
-                        val px = (event.x / view.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val py = (event.y / view.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                                engine?.command(arrayOf("discnav", "mouse-move", px.toString(), py.toString()))
-                            MotionEvent.ACTION_UP ->
-                                engine?.command(arrayOf("discnav", "mouse-click", px.toString(), py.toString()))
-                        }
-                        true
+                isClickable = false
+                isFocusable = false
+            }
+        }, modifier = Modifier.fillMaxSize())
+        // This Compose hit target is above the video and below the control panels,
+        // so taps on buttons remain clickable while taps on the picture can select a DVD item.
+        Box(
+            Modifier.fillMaxSize().pointerInput(controls, isoMode, loaded, dvdNavigationVisible) {
+                detectTapGestures { offset ->
+                    if (isoMode && loaded && dvdNavigationVisible) {
+                        val px = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val py = (offset.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        engine?.command(arrayOf("discnav", "mouse-click", px.toString(), py.toString()))
                     } else {
-                        if (event.actionMasked == MotionEvent.ACTION_UP) controls = true
-                        true
+                        controls = true
                     }
                 }
             }
-        }, modifier = Modifier.fillMaxSize())
+        )
         if (!loaded) CircularProgressIndicator(
             Modifier.align(Alignment.Center).size(42.dp),
             color = Color(0xFF63E4F2), strokeWidth = 3.dp
@@ -463,17 +465,10 @@ internal fun MpvDvdCinemaPlayer(
                     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
-                                    .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "title-menu failed") }
-                                main.postDelayed({ engine?.let { mpv ->
-                                    val active = mpv.getPropertyBoolean("disc-menu-active") == true
-                                    dvdMenuActive = active
-                                    DiagnosticsLogger.record("DVD_MENU_VERIFY", "action=title-menu; active=$active")
-                                    if (!active) Toast.makeText(context, "O disco não confirmou a abertura do menu principal.", Toast.LENGTH_SHORT).show()
-                                } }, 700L)
-                                dvdNavigationVisible = true
-                                status = "Solicitando menu principal do disco…"
-                                DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-title-menu; loaded=$loaded")
+                                // This MPV build can play DVD titles but has no interactive
+                                // DVD-menu implementation. Switch to LibVLC's dvdnav backend.
+                                DiagnosticsLogger.record("DVD_MENU_BACKEND_SWITCH", "target=LibVLC; reason=MPV_AAR_has_no_disc_menu_navigation")
+                                onTestLibVlc()
                             },
                             enabled = loaded,
                             modifier = Modifier.weight(1f),
@@ -481,26 +476,17 @@ internal fun MpvDvdCinemaPlayer(
                         ) {
                             Icon(Icons.Default.Menu, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("MENU PRINCIPAL", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("MENU DVD • LIBVLC", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                         OutlinedButton(
                             onClick = {
-                                runCatching { engine?.command(arrayOf("discnav", "menu")) }
-                                    .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "menu failed") }
-                                main.postDelayed({ engine?.let { mpv ->
-                                    val active = mpv.getPropertyBoolean("disc-menu-active") == true
-                                    dvdMenuActive = active
-                                    DiagnosticsLogger.record("DVD_MENU_VERIFY", "action=menu; active=$active")
-                                    if (!active) Toast.makeText(context, "O disco não confirmou a abertura do menu do título.", Toast.LENGTH_SHORT).show()
-                                } }, 700L)
-                                dvdNavigationVisible = true
-                                status = "Solicitando menu do título…"
-                                DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-menu; loaded=$loaded")
+                                DiagnosticsLogger.record("DVD_TITLE_MENU_BACKEND_SWITCH", "target=LibVLC; reason=MPV_AAR_has_no_disc_menu_navigation")
+                                onTestLibVlc()
                             },
                             enabled = loaded,
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                        ) { Text("MENU DO TÍTULO", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        ) { Text("NAVEGAÇÃO DVD", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                     }
                 }
                 Row(
