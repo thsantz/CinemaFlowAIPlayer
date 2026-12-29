@@ -872,17 +872,14 @@ private fun applyDvdVideoFilters(
     denoise: Boolean,
     deblock: Boolean,
     upscale: Boolean,
-    upscaleMode: String = "lanczos"
+    upscaleMode: String = "ewa_lanczossharp"
 ): Result<String> = runCatching {
     require(!(yadif && bwdif)) { "YADIF e BWDIF são mutuamente exclusivos" }
     val filters = buildList {
-        // This pinned libmpv AAR does not contain FFmpeg yadif/bwdif.
-        // Do not poison the whole filter graph with unavailable deinterlacers.
         if (denoise) add("lavfi=[hqdn3d=1.5:1.5:6:6]")
         if (deblock) add("lavfi=[deblock=filter=weak:block=8]")
-    }
-    if (yadif || bwdif) {
-        DiagnosticsLogger.record("DVD_DEINTERLACE_UNAVAILABLE", "requestedYadif=$yadif; requestedBwdif=$bwdif; reason=FFmpeg filters missing in bundled libmpv")
+        if (yadif) add("lavfi=[yadif=mode=send_field:parity=auto:deint=interlaced]")
+        if (bwdif) add("lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
     }
     // Use MPV's renderer scaler; this does not depend on FFmpeg's lavfi scale filter.
     require(upscaleMode in setOf("ewa_lanczossharp", "ewa_lanczos4sharpest", "ewa_lanczos", "lanczos", "spline36", "spline16", "catmull_rom", "mitchell", "bicubic", "bilinear")) { "Algoritmo de upscale inválido" }
@@ -896,7 +893,7 @@ private fun applyDvdVideoFilters(
     mpv.command(arrayOf("vf", "set", chain))
     DiagnosticsLogger.record(
         "DVD_FILTER_COMMAND",
-        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) upscaleMode else "spline36"}; deinterlaceUnavailable=${yadif || bwdif}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
+        "method=vf-set; sent=true; requested=${filters.joinToString("|").ifBlank { "none" }}; rendererScale=${if (upscale) upscaleMode else "spline36"}; deinterlace=${if (bwdif) "bwdif-2x" else if (yadif) "yadif-2x" else "off"}; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}"
     )
     chain
 }
