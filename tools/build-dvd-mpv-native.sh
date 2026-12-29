@@ -82,13 +82,14 @@ meson setup "$build" --cross-file "$prefix_dir/crossfile.txt" \
   --default-library=shared --libdir=lib --prefix=/usr/local
 ninja -C "$build" -j"$cores"
 DESTDIR="$prefix_dir" ninja -C "$build" install
-if [ "$name" = "dvdcss" ]; then
+if [ "$component" = "dvdcss" ]; then
   echo "=== libdvdcss exported dynamic symbols ==="
   llvm-nm -D --defined-only "$prefix_dir/usr/local/lib/libdvdcss.so" | sort || true
   echo "=== libdvdcss ELF dynamic section ==="
   llvm-readelf -d "$prefix_dir/usr/local/lib/libdvdcss.so" | grep -E "SONAME|SYMBOLIC|FLAGS" || true
 fi
 EOF
+  sed -i "2i component='$name'" "scripts/$name.sh"
   chmod +x "scripts/$name.sh"
 }
 write_meson_builder "dvdcss"
