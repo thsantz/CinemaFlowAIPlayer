@@ -348,28 +348,28 @@ private fun DvdPlaybackRouter(
 ) {
     val context = LocalContext.current
     val isIso = mediaMimeType == "application/x-cinemaflow-dvd-iso"
-    var backend by remember(uri) { mutableStateOf("MPV") }
+    // DVD navigation is LibVLC's primary responsibility. MPV remains the
+    // compatibility fallback and advanced-filter backend. Ordinary media stays
+    // outside this router, preserving the established Media3/MKV path.
+    var backend by remember(uri) { mutableStateOf("LIBVLC") }
     Box(Modifier.fillMaxSize()) {
         when (backend) {
-            "MPV" -> MpvDvdCinemaPlayer(uri, isIso, onBack, onTestLibVlc = { backend = "LIBVLC" }) {
-                DiagnosticsLogger.record("DVD_BACKEND_FALLBACK", "mpv failed; switching to LibVLC; iso=" + isIso)
-                backend = "LIBVLC"
-            }
             "LIBVLC" -> LibVlcCinemaPlayer(uri, isIso, onBack) { message ->
-                if (!isIso) {
-                    DiagnosticsLogger.record("DVD_VOB_ALL_ENGINES_FAILED", message)
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "video/*")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching {
-                        context.startActivity(Intent.createChooser(intent, "Abrir VOB com"))
-                        DiagnosticsLogger.record("DVD_EXTERNAL_PLAYER", "chooser launched; format=VOB")
-                    }.onFailure { onError("mpv e LibVLC não conseguiram abrir este VOB. Nenhum player externo foi encontrado.") }
-                } else {
-                    DiagnosticsLogger.record("DVD_ISO_ALL_ENGINES_FAILED", message)
-                    onError("mpv e LibVLC não conseguiram abrir este ISO. Você ainda pode encaminhá-lo a outro aplicativo compatível.")
-                }
+                DiagnosticsLogger.record(
+                    "DVD_BACKEND_FALLBACK",
+                    "libvlc failed; switching to MPV; iso=$isIso; reason=${message.take(240)}"
+                )
+                backend = "MPV"
+            }
+            "MPV" -> MpvDvdCinemaPlayer(uri, isIso, onBack, onTestLibVlc = {
+                DiagnosticsLogger.record("DVD_BACKEND_RETRY", "user requested LibVLC; iso=$isIso")
+                backend = "LIBVLC"
+            }) { message ->
+                DiagnosticsLogger.record(
+                    "DVD_ALL_BACKENDS_FAILED",
+                    "first=LibVLC; second=MPV; iso=$isIso; reason=${message.take(240)}"
+                )
+                onError("LibVLC e MPV não conseguiram abrir este DVD/VOB. O relatório de diagnóstico foi atualizado.")
             }
             else -> CinemaPlayer(
                 uri = uri, mediaMimeType = MimeTypes.VIDEO_PS,
@@ -378,7 +378,6 @@ private fun DvdPlaybackRouter(
                 onError = { backend = "MPV" }
             )
         }
-
     }
 }
 @Composable
