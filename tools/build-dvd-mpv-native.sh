@@ -163,7 +163,7 @@ write_meson_builder "dvdnav"
 ./buildall.sh --arch arm64 mpv
 
 PREFIX="$MPV_ROOT/buildscripts/prefix/arm64"
-FFMPEG_CONFIG="$MPV_ROOT/buildscripts/deps/ffmpeg/_build_arm64/config.h"
+FFMPEG_CONFIG="$MPV_ROOT/buildscripts/deps/ffmpeg/_build_arm64/config_components.h"
 MPV_LOG="$MPV_ROOT/buildscripts/deps/mpv/_build_arm64/meson-logs/meson-log.txt"
 for filter in HQDN3D DEBLOCK YADIF BWDIF; do
   grep -Eq "^#define CONFIG_${filter}_FILTER 1" "$FFMPEG_CONFIG" || {
