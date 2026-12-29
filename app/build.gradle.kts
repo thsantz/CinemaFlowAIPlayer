@@ -27,11 +27,13 @@ val downloadDvdMpvAar by tasks.registering {
             }
         }
         val bytes = target.readBytes()
-        val header = "blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8)
-        val digest = MessageDigest.getInstance("SHA-1")
-        digest.update(header)
-        val actual = digest.digest(bytes).joinToString("") { "%02x".format(it) }
         val customSha = target.resolveSibling("libmpv-release.aar.sha256")
+        val algorithm = if (customSha.isFile) "SHA-256" else "SHA-1"
+        val payload = if (algorithm == "SHA-1") {
+            "blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8) + bytes
+        } else bytes
+        val actual = MessageDigest.getInstance(algorithm).digest(payload)
+            .joinToString("") { "%02x".format(it) }
         val expected = if (customSha.isFile) customSha.readText().trim()
             else "5f7188cbbe87f0819e5087c8c935315734f8134c"
         check(actual == expected) {
