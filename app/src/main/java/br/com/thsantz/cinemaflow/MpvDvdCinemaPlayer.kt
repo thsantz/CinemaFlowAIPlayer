@@ -78,6 +78,8 @@ internal fun MpvDvdCinemaPlayer(
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
     var dvdMenuActive by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
+    var showDvdFiltersMenu by remember { mutableStateOf(false) }
+    var upscaleAlgorithmMenu by remember { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleMode by remember(uri) { mutableStateOf("lanczos") }
     var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(false) }
@@ -605,125 +607,12 @@ internal fun MpvDvdCinemaPlayer(
                         Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
                         }
                     }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("MELHORIA DE IMAGEM", color = Color(0xFF8FA6BD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                        onClick = {
-                        val mpv = engine
-                        if (mpv != null) {
-                        val next = !dvdDebandEnabled
-                        val result = applyDvdNativePictureOptions(mpv, deband = next, sharpen = dvdSharpenEnabled)
-                        if (result.isSuccess) {
-                        dvdDebandEnabled = next
-                        refreshVideoInfo(mpv)
-                        DiagnosticsLogger.record("DVD_DEBAND", "enabled=$next; backend=mpv-gpu; iterations=1; threshold=32; range=12; grain=8")
-                        } else {
-                        Toast.makeText(context, "MPV recusou o Deband GPU", Toast.LENGTH_SHORT).show()
-                        DiagnosticsLogger.record("DVD_DEBAND_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
-                        }
-                        }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                        Text(if (dvdDebandEnabled) "DEBAND: ON" else "DEBAND",
-                        color = if (dvdDebandEnabled) Color(0xFF63E4F2) else Color.White,
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                        TextButton(
-                        onClick = {
-                        val mpv = engine
-                        if (mpv != null) {
-                        val next = !dvdSharpenEnabled
-                        val result = applyDvdNativePictureOptions(mpv, deband = dvdDebandEnabled, sharpen = next)
-                        if (result.isSuccess) {
-                        dvdSharpenEnabled = next
-                        refreshVideoInfo(mpv)
-                        DiagnosticsLogger.record("DVD_SHARPEN", "enabled=$next; backend=mpv-gpu; value=${if (next) "0.15" else "0"}")
-                        } else {
-                        Toast.makeText(context, "MPV recusou a nitidez GPU", Toast.LENGTH_SHORT).show()
-                        DiagnosticsLogger.record("DVD_SHARPEN_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
-                        }
-                        }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                        Text(if (dvdSharpenEnabled) "NITIDEZ: ON" else "NITIDEZ",
-                        color = if (dvdSharpenEnabled) Color(0xFF63E4F2) else Color.White,
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("RESOLUÇÃO", color = Color(0xFF8FA6BD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                        onClick = {
-                        val mpv = engine
-                        if (mpv != null) {
-                        val next = !dvdUpscaleEnabled
-                        val result = applyDvdVideoFilters(
-                        mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                        denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled, upscale = next,
-                        upscaleMode = dvdUpscaleMode
-                        )
-                        if (result.isSuccess) {
-                        dvdUpscaleEnabled = next
-                        refreshVideoInfo(mpv)
-                        DiagnosticsLogger.record("DVD_UPSCALE", "commandSent=true; target=1920x1080; algorithm=$dvdUpscaleMode")
-                        } else {
-                        Toast.makeText(context, "MPV recusou o upscale Lanczos", Toast.LENGTH_SHORT).show()
-                        DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
-                        }
-                        }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                        Text(
-                        if (dvdUpscaleEnabled) "UPSCALE 1080P • ${dvdUpscaleMode.uppercase(Locale.ROOT)}: ON" else "UPSCALE 1080P: OFF",
-                        color = if (dvdUpscaleEnabled) Color(0xFF63E4F2) else Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                        )
-                        }
-                        TextButton(
-                        onClick = {
-                        val mpv = engine
-                        if (mpv != null) {
-                        val nextMode = if (dvdUpscaleMode == "lanczos") "ewa_lanczos" else "lanczos"
-                        val result = runCatching {
-                        if (dvdUpscaleEnabled) mpv.setPropertyString("scale", nextMode)
-                        nextMode
-                        }
-                        result.onSuccess { selected ->
-                        dvdUpscaleMode = selected
-                        refreshVideoInfo(mpv)
-                        DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=$selected; active=$dvdUpscaleEnabled; renderer=vo-gpu")
-                        }.onFailure {
-                        Toast.makeText(context, "Não foi possível alterar o algoritmo de upscale", Toast.LENGTH_SHORT).show()
-                        DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM_ERROR", it.message ?: it.javaClass.simpleName)
-                        }
-                        }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                        Text(
-                        "ALGORITMO: ${dvdUpscaleMode.uppercase(Locale.ROOT)}",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                        )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { showDvdFiltersMenu = true }, enabled = loaded,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                            Icon(Icons.Default.Menu, contentDescription = null, tint = Color(0xFF63E4F2))
+                            Spacer(Modifier.width(6.dp))
+                            Text("FILTROS DE IMAGEM", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -834,6 +723,91 @@ internal fun MpvDvdCinemaPlayer(
                 }
             }
         }
+        if (showDvdFiltersMenu) {
+            AlertDialog(
+                onDismissRequest = { showDvdFiltersMenu = false },
+                title = { Column {
+                    Text("FILTROS DE IMAGEM • DVD", color = Color(0xFF63E4F2))
+                    Text("Todos os efeitos começam desligados.", color = Color.LightGray, fontSize = 11.sp)
+                } },
+                text = {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("ESCALONAMENTO / UPSCALE", color = Color(0xFF63E4F2), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Upscale para até 1080p", color = Color.White)
+                                Text("Usa o escalador da GPU do MPV.", color = Color.LightGray, fontSize = 10.sp)
+                            }
+                            Switch(checked = dvdUpscaleEnabled, onCheckedChange = { next ->
+                                engine?.let { mpv ->
+                                    val result = applyDvdVideoFilters(mpv, false, false, false, false, next, dvdUpscaleMode)
+                                    if (result.isSuccess) dvdUpscaleEnabled = next
+                                    else Toast.makeText(context, "Não foi possível ativar o upscale", Toast.LENGTH_SHORT).show()
+                                    refreshVideoInfo(mpv)
+                                }
+                            })
+                        }
+                        Box {
+                            OutlinedButton(onClick = { upscaleAlgorithmMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Algoritmo: " + dvdUpscaleMode.uppercase(Locale.ROOT))
+                            }
+                            DropdownMenu(expanded = upscaleAlgorithmMenu, onDismissRequest = { upscaleAlgorithmMenu = false }) {
+                                listOf(
+                                    "ewa_lanczossharp" to "EWA LanczosSharp • recomendado",
+                                    "ewa_lanczos4sharpest" to "EWA Lanczos4Sharpest • muito nítido",
+                                    "ewa_lanczos" to "EWA Lanczos", "lanczos" to "Lanczos",
+                                    "spline36" to "Spline36", "spline16" to "Spline16",
+                                    "catmull_rom" to "Catmull-Rom", "mitchell" to "Mitchell",
+                                    "bicubic" to "Bicubic", "bilinear" to "Bilinear"
+                                ).forEach { (value, label) ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        engine?.let { mpv ->
+                                            runCatching { mpv.setPropertyString("scale", value) }
+                                                .onSuccess {
+                                                    dvdUpscaleMode = value
+                                                    DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=" + value + ";active=" + dvdUpscaleEnabled)
+                                                    refreshVideoInfo(mpv)
+                                                }
+                                                .onFailure { DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM_ERROR", it.message ?: value) }
+                                        } ?: run { dvdUpscaleMode = value }
+                                        upscaleAlgorithmMenu = false
+                                    })
+                                }
+                            }
+                        }
+                        Divider()
+                        Text("MELHORIA E LIMPEZA", color = Color(0xFF63E4F2), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text("Deband (GPU)", color = Color.White); Text("Reduz faixas de cor e banding.", color = Color.LightGray, fontSize = 10.sp) }
+                            Switch(checked = dvdDebandEnabled, onCheckedChange = { next -> engine?.let { mpv ->
+                                applyDvdNativePictureOptions(mpv, next, dvdSharpenEnabled).onSuccess {
+                                    dvdDebandEnabled = next; DiagnosticsLogger.record("DVD_DEBAND", "enabled=" + next); refreshVideoInfo(mpv)
+                                }.onFailure { DiagnosticsLogger.record("DVD_DEBAND_ERROR", it.message ?: "unknown") }
+                            } })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text("Nitidez (GPU)", color = Color.White); Text("Realça contornos; excesso pode criar halos.", color = Color.LightGray, fontSize = 10.sp) }
+                            Switch(checked = dvdSharpenEnabled, onCheckedChange = { next -> engine?.let { mpv ->
+                                applyDvdNativePictureOptions(mpv, dvdDebandEnabled, next).onSuccess {
+                                    dvdSharpenEnabled = next; DiagnosticsLogger.record("DVD_SHARPEN", "enabled=" + next); refreshVideoInfo(mpv)
+                                }.onFailure { DiagnosticsLogger.record("DVD_SHARPEN_ERROR", it.message ?: "unknown") }
+                            } })
+                        }
+                        Divider()
+                        Text("FILTROS NÃO DISPONÍVEIS NESTA AAR", color = Color(0xFFFFC66D), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        listOf(
+                            "HQDN3D — redução de ruído: filtro libavfilter não confirmado nesta compilação.",
+                            "Deblock — redução de blocos MPEG: filtro libavfilter não confirmado.",
+                            "YADIF — desentrelaçamento: filtro ausente nesta compilação.",
+                            "BWDIF — desentrelaçamento: filtro ausente nesta compilação."
+                        ).forEach { item -> Text("• " + item, color = Color.LightGray, fontSize = 10.sp) }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showDvdFiltersMenu = false }) { Text("FECHAR", color = Color(0xFF63E4F2)) } },
+                containerColor = Color(0xFF101A27), titleContentColor = Color.White, textContentColor = Color.White
+            )
+        }
         if (showVideoInfo) {
             Column(
                 Modifier.align(Alignment.TopEnd).padding(top = 58.dp, end = 14.dp)
@@ -886,7 +860,7 @@ private fun applyDvdVideoFilters(
         DiagnosticsLogger.record("DVD_DEINTERLACE_UNAVAILABLE", "requestedYadif=$yadif; requestedBwdif=$bwdif; reason=FFmpeg filters missing in bundled libmpv")
     }
     // Use MPV's renderer scaler; this does not depend on FFmpeg's lavfi scale filter.
-    require(upscaleMode == "lanczos" || upscaleMode == "ewa_lanczos") { "Algoritmo de upscale inválido" }
+    require(upscaleMode in setOf("ewa_lanczossharp", "ewa_lanczos4sharpest", "ewa_lanczos", "lanczos", "spline36", "spline16", "catmull_rom", "mitchell", "bicubic", "bilinear")) { "Algoritmo de upscale inválido" }
     mpv.setPropertyString("scale", if (upscale) upscaleMode else "spline36")
     val chain = filters.joinToString(",")
     // MPV's vf is an object-list property (MPV_FORMAT_NODE), not a string.
