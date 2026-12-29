@@ -618,7 +618,7 @@ internal fun MpvDvdCinemaPlayer(
                                 }
                             }
                         },
-                        enabled = loaded,
+                        enabled = false,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text("YADIF: INDISPONÍVEL",
@@ -646,7 +646,7 @@ internal fun MpvDvdCinemaPlayer(
                                 }
                             }
                         },
-                        enabled = loaded,
+                        enabled = false,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text("BWDIF 2X: INDISPONÍVEL",
