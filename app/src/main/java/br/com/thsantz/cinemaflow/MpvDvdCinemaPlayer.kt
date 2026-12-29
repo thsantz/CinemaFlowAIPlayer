@@ -739,20 +739,40 @@ internal fun MpvDvdCinemaPlayer(
                             DropdownMenu(expanded = upscaleAlgorithmMenu, onDismissRequest = { upscaleAlgorithmMenu = false }) {
                                 listOf(
                                     "ewa_lanczossharp" to "EWA LanczosSharp • recomendado",
-                                    "ewa_lanczos4sharpest" to "EWA Lanczos4Sharpest • muito nítido",
-                                    "ewa_lanczos" to "EWA Lanczos", "lanczos" to "Lanczos",
-                                    "spline36" to "Spline36", "spline16" to "Spline16",
-                                    "catmull_rom" to "Catmull-Rom", "mitchell" to "Mitchell",
-                                    "bicubic" to "Bicubic", "bilinear" to "Bilinear"
+                                    "ewa_lanczos4sharpest" to "EWA Lanczos4Sharpest • máximo detalhe",
+                                    "ewa_lanczossoft" to "EWA LanczosSoft • mais suave",
+                                    "ewa_lanczos" to "EWA Lanczos",
+                                    "ewa_hanning" to "EWA Hanning",
+                                    "ewa_ginseng" to "EWA Ginseng",
+                                    "jinc" to "Jinc",
+                                    "lanczos" to "Lanczos",
+                                    "sinc" to "Sinc",
+                                    "spline64" to "Spline64",
+                                    "spline36" to "Spline36",
+                                    "spline16" to "Spline16",
+                                    "ginseng" to "Ginseng",
+                                    "catmull_rom" to "Catmull-Rom",
+                                    "mitchell" to "Mitchell-Netravali",
+                                    "robidouxsharp" to "RobidouxSharp",
+                                    "robidoux" to "Robidoux",
+                                    "bicubic" to "Bicubic",
+                                    "hermite" to "Hermite",
+                                    "gaussian" to "Gaussian",
+                                    "triangle" to "Triangle",
+                                    "box" to "Box",
+                                    "nearest" to "Nearest",
+                                    "oversample" to "Oversample",
+                                    "bilinear" to "Bilinear"
                                 ).forEach { (value, label) ->
                                     DropdownMenuItem(text = { Text(label) }, onClick = {
                                         engine?.let { mpv ->
-                                            runCatching { mpv.setPropertyString("scale", value) }
-                                                .onSuccess {
-                                                    dvdUpscaleMode = value
-                                                    DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=" + value + ";active=" + dvdUpscaleEnabled)
-                                                    refreshVideoInfo(mpv)
-                                                }
+                                            runCatching {
+                                                if (dvdUpscaleEnabled) mpv.setPropertyString("scale", value)
+                                            }.onSuccess {
+                                                dvdUpscaleMode = value
+                                                DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=" + value + ";active=" + dvdUpscaleEnabled)
+                                                refreshVideoInfo(mpv)
+                                            }
                                                 .onFailure { DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM_ERROR", it.message ?: value) }
                                         } ?: run { dvdUpscaleMode = value }
                                         upscaleAlgorithmMenu = false
@@ -882,7 +902,7 @@ private fun applyDvdVideoFilters(
         if (bwdif) add("lavfi=[bwdif=mode=send_field:parity=auto:deint=interlaced]")
     }
     // Use MPV's renderer scaler; this does not depend on FFmpeg's lavfi scale filter.
-    require(upscaleMode in setOf("ewa_lanczossharp", "ewa_lanczos4sharpest", "ewa_lanczos", "lanczos", "spline36", "spline16", "catmull_rom", "mitchell", "bicubic", "bilinear")) { "Algoritmo de upscale inválido" }
+    require(upscaleMode in setOf("ewa_lanczossharp", "ewa_lanczos4sharpest", "ewa_lanczossoft", "ewa_lanczos", "ewa_hanning", "ewa_ginseng", "jinc", "lanczos", "sinc", "spline64", "spline36", "spline16", "ginseng", "catmull_rom", "mitchell", "robidouxsharp", "robidoux", "bicubic", "hermite", "gaussian", "triangle", "box", "nearest", "oversample", "bilinear")) { "Algoritmo de upscale inválido" }
     mpv.setPropertyString("scale", if (upscale) upscaleMode else "lanczos")
     val chain = filters.joinToString(",")
     // MPV's vf is an object-list property (MPV_FORMAT_NODE), not a string.
