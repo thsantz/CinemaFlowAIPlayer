@@ -78,7 +78,7 @@ object DiagnosticsLogger {
                     file.writeText(file.readText().takeLast(384 * 1024))
                 }
                 val safe = message.replace("\u0000", "").replace(Regex("\\s+"), " ").trim()
-                file.appendText("[${timestamp()}] [level=$level] [$prefix] ${safe.take(1600)}\\n")
+                file.appendText("[${timestamp()}] [level=$level] [$prefix] ${safe.take(1600)}\n")
             }
             appendLocked("MPV_NATIVE_LOG", "prefix=$prefix; level=$level; message=${message.take(600)}")
         }
@@ -103,7 +103,7 @@ object DiagnosticsLogger {
                     "[FATAL_CRASH]", "[PLAYER_ERROR]", "[LIBVLC_OPEN_ERROR]",
                     "[LIBVLC_ERROR]", "[MPV_DVD_ERROR]", "[MPV_DVD_INIT_ERROR]",
                     "[DVD_ISO_ALL_ENGINES_FAILED]", "[DVD_MENU]", "[DVD_TITLE]",
-                    "[LIBVLC_NATIVE_LOG]", "[LIBVLC_EVENT]", "[LIBVLC_DVD_NAV]"
+                    "[LIBVLC_NATIVE_LOG]", "[LIBVLC_EVENT]", "[LIBVLC_DVD_NAV]", "[MPV_NATIVE_LOG]"
                 ).any(line::contains)
                 compact.take(
                     when {
