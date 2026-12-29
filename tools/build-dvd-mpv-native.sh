@@ -70,24 +70,34 @@ s = s.replace(needle, "\t-Dlibmpv=true -Dcplayer=false -Ddvdnav=enabled \\", 1)
 p.write_text(s)
 PY
 
-write_meson_builder() {
-  local name="$1" options="$2"
-  cat > "scripts/$name.sh" <<EOF
+write_autotools_builder() {
+  local name="$1"
+  cat > "scripts/$name.sh" <<'EOF'
 #!/bin/bash -e
 . ../../include/path.sh
-build=_build\$ndk_suffix
-if [ "\$1" = "clean" ]; then rm -rf "\$build"; exit 0; fi
-if [ "\$1" != "build" ]; then exit 255; fi
-unset CC CXX
-meson setup "\$build" --cross-file "\$prefix_dir/crossfile.txt" --default-library=shared $options
-ninja -C "\$build" -j\$cores
-DESTDIR="\$prefix_dir" ninja -C "\$build" install
+build=_build$ndk_suffix
+if [ "$1" = "clean" ]; then rm -rf "$build"; exit 0; fi
+if [ "$1" != "build" ]; then exit 255; fi
+if [ ! -x configure ]; then
+  if [ -x autogen.sh ]; then ./autogen.sh
+  elif [ -x bootstrap ]; then ./bootstrap
+  else autoreconf -fi
+  fi
+fi
+mkdir -p "$build"
+cd "$build"
+export CPPFLAGS="-I$prefix_dir/include"
+export LDFLAGS="-L$prefix_dir/lib"
+export PKG_CONFIG_PATH="$prefix_dir/lib/pkgconfig"
+../configure --host="$ndk_triple" --prefix=/usr/local --enable-shared --disable-static
+make -j"$cores"
+make DESTDIR="$prefix_dir" install
 EOF
   chmod +x "scripts/$name.sh"
 }
-write_meson_builder "dvdcss" "-Denable_docs=false -Denable_examples=false"
-write_meson_builder "dvdread" "-Denable_docs=false -Dlibdvdcss=enabled"
-write_meson_builder "dvdnav" ""
+write_autotools_builder "dvdcss"
+write_autotools_builder "dvdread"
+write_autotools_builder "dvdnav"
 
 ./buildall.sh --arch arm64 mpv
 
