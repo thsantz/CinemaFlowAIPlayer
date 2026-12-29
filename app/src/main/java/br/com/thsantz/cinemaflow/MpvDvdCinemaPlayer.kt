@@ -284,12 +284,12 @@ internal fun MpvDvdCinemaPlayer(
                                 engine?.let { mpv ->
                                     refreshTrackLists(mpv)
                                     refreshVideoInfo(mpv)
-                                    if (dvdDeinterlaceEnabled) {
-                                        val deint = runCatching {
-                                            mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
-                                        }
-                                        DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=true; filter=yadif; mode=send_frame; success=" + deint.isSuccess + (deint.exceptionOrNull()?.message?.let { "; error=$it" } ?: ""))
+                                    val deint = runCatching {
+                                        mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
                                     }
+                                    dvdDeinterlaceEnabled = deint.isSuccess
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=" + deint.isSuccess + "; filter=yadif; mode=send_frame; cadence=original" + (deint.exceptionOrNull()?.message?.let { "; error=$it" } ?: ""))
                                 }
                                 DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
                             }
@@ -498,6 +498,32 @@ internal fun MpvDvdCinemaPlayer(
                     TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
                         enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdDeinterlaceEnabled
+                                val result = runCatching {
+                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_yadif:lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]"))
+                                    else mpv.command(arrayOf("vf", "remove", "@dvd_yadif"))
+                                }
+                                if (result.isSuccess) {
+                                    dvdDeinterlaceEnabled = next
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "enabled=$next; filter=yadif; mode=send_frame; cadence=original")
+                                } else {
+                                    Toast.makeText(context, "Não foi possível alterar o desentrelaçamento", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdDeinterlaceEnabled) "YADIF: ON" else "YADIF: OFF",
+                            color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     TextButton(
