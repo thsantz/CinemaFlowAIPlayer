@@ -134,7 +134,7 @@ curl -fsSL --retry 3 "$BASE_AAR_URL" -o "$WORK/base/libmpv-release.aar"
 python3 - "$WORK/base/libmpv-release.aar" "$BASE_AAR_SHA1" <<'PY'
 import hashlib, pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
-actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 if actual != sys.argv[2]:
     raise SystemExit(f"Base AAR Git blob SHA-1 mismatch: {actual}")
 print(f"Base AAR Git blob SHA-1 verified: {actual}")
