@@ -288,7 +288,7 @@ internal fun MpvDvdCinemaPlayer(
                         main.post {
                             val active = engine?.getPropertyBoolean("disc-menu-active") == true
                             dvdMenuActive = active
-                            status = if (active) "Menu do DVD ativo • use os controles de navegação" else if (loaded) "DVD • reprodução" else status
+                            status = if (active) "Menu do DVD ativo • toque no item para selecionar" else if (loaded) "DVD • reprodução" else status
                             DiagnosticsLogger.record("DVD_MENU_STATE", "active=$active")
                         }
                     }
@@ -883,7 +883,7 @@ private fun applyDvdVideoFilters(
     }
     // Use MPV's renderer scaler; this does not depend on FFmpeg's lavfi scale filter.
     require(upscaleMode in setOf("ewa_lanczossharp", "ewa_lanczos4sharpest", "ewa_lanczos", "lanczos", "spline36", "spline16", "catmull_rom", "mitchell", "bicubic", "bilinear")) { "Algoritmo de upscale inválido" }
-    mpv.setPropertyString("scale", if (upscale) upscaleMode else "spline36")
+    mpv.setPropertyString("scale", if (upscale) upscaleMode else "lanczos")
     val chain = filters.joinToString(",")
     // MPV's vf is an object-list property (MPV_FORMAT_NODE), not a string.
     // The wrapper's getPropertyString("vf") always requests MPV_FORMAT_STRING,
