@@ -21,11 +21,13 @@ object DiagnosticsLogger {
     private val lock = Any()
     @Volatile private var initialized = false
     private lateinit var logFile: File
+    private lateinit var appContext: Context
 
     fun initialize(context: Context) {
         synchronized(lock) {
             if (initialized) return
-            logFile = File(context.applicationContext.filesDir, FILE_NAME)
+            appContext = context.applicationContext
+            logFile = File(appContext.filesDir, FILE_NAME)
             appendLocked("SYSTEM", "Diagnostics initialized")
             appendLocked("DEVICE", "manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; device=${Build.DEVICE}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; app=${appVersion(context)}")
             val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -66,6 +68,22 @@ object DiagnosticsLogger {
         }
     }
 
+
+    fun recordMpvNative(prefix: String, level: Int, message: String) {
+        synchronized(lock) {
+            if (!initialized) return
+            runCatching {
+                val file = File(appContext.cacheDir, "cinemaflow-mpv.log")
+                if (file.exists() && file.length() > 512 * 1024) {
+                    file.writeText(file.readText().takeLast(384 * 1024))
+                }
+                val safe = message.replace("\u0000", "").replace(Regex("\\s+"), " ").trim()
+                file.appendText("[${timestamp()}] [level=$level] [$prefix] ${safe.take(1600)}\\n")
+            }
+            appendLocked("MPV_NATIVE_LOG", "prefix=$prefix; level=$level; message=${message.take(600)}")
+        }
+    }
+
     fun report(context: Context): String = synchronized(lock) {
         if (!initialized) initialize(context)
         val content = if (logFile.exists()) logFile.readLines() else emptyList()
@@ -95,6 +113,14 @@ object DiagnosticsLogger {
                     }
                 )
             }
+
+        val mpvNativeLog = runCatching {
+            File(context.cacheDir, "cinemaflow-mpv.log")
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.takeLast(24_000)
+                .orEmpty()
+        }.getOrElse { "Falha ao ler log nativo MPV: ${it.javaClass.simpleName}: ${it.message}" }
         val nativeLog = runCatching {
             File(context.cacheDir, "cinemaflow-libvlc.log")
                 .takeIf { it.isFile }
@@ -109,6 +135,8 @@ object DiagnosticsLogger {
             appendLine("--- EVENTOS DO APLICATIVO ---")
             relevant.forEach(::appendLine)
             if (relevant.isEmpty()) appendLine("Sem eventos.")
+            appendLine("--- LOG NATIVO MPV (últimos 24 KB) ---")
+            appendLine(if (mpvNativeLog.isBlank()) "Sem log nativo MPV disponível." else mpvNativeLog)
             appendLine("--- LOG NATIVO LIBVLC (últimos 12 KB) ---")
             appendLine(if (nativeLog.isBlank()) "Sem log nativo disponível." else nativeLog)
         }
