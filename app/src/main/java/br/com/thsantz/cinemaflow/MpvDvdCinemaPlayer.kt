@@ -75,7 +75,6 @@ internal fun MpvDvdCinemaPlayer(
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
     var aspectLabel by remember(uri) { mutableStateOf("TELA: ORIGINAL") }
-    var dvdNavigationVisible by remember(uri) { mutableStateOf(false) }
     var dvdMenuActive by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
@@ -428,16 +427,8 @@ internal fun MpvDvdCinemaPlayer(
         // This Compose hit target is above the video and below the control panels,
         // so taps on buttons remain clickable while taps on the picture can select a DVD item.
         Box(
-            Modifier.fillMaxSize().pointerInput(controls, isoMode, loaded, dvdNavigationVisible) {
-                detectTapGestures { offset ->
-                    if (isoMode && loaded && dvdNavigationVisible) {
-                        val px = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val py = (offset.y / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        engine?.command(arrayOf("discnav", "mouse-click", px.toString(), py.toString()))
-                    } else {
-                        controls = true
-                    }
-                }
+            Modifier.fillMaxSize().pointerInput(controls) {
+                detectTapGestures { controls = true }
             }
         )
         if (!loaded) CircularProgressIndicator(
@@ -680,32 +671,6 @@ internal fun MpvDvdCinemaPlayer(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
-                    }
-                }
-                if (isoMode && dvdNavigationVisible) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowUp, "DVD para cima", tint = Color.White)
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "left")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowLeft, "DVD para esquerda", tint = Color.White)
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "select")) }, enabled = loaded) {
-                            Icon(Icons.Default.Check, "Confirmar opção do DVD", tint = Color(0xFF63E4F2))
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "right")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowRight, "DVD para direita", tint = Color.White)
-                        }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded) {
-                            Icon(Icons.Default.KeyboardArrowDown, "DVD para baixo", tint = Color.White)
-                        }
-                        TextButton(onClick = { engine?.command(arrayOf("discnav", "prev")) }, enabled = loaded) {
-                            Text("VOLTAR", color = Color.White, fontSize = 9.sp)
-                        }
                     }
                 }
                 Slider(
