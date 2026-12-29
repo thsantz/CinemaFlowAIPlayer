@@ -71,23 +71,33 @@ object DiagnosticsLogger {
                     line.contains("[MOTION_STATUS]")
             }
             .toList()
-            .takeLast(60)
+            .takeLast(100)
             .map { line ->
                 val compact = line.replace(Regex("\\s+"), " ")
                 val diagnosticDetail = listOf(
                     "[FATAL_CRASH]", "[PLAYER_ERROR]", "[LIBVLC_OPEN_ERROR]",
                     "[LIBVLC_ERROR]", "[MPV_DVD_ERROR]", "[MPV_DVD_INIT_ERROR]",
-                    "[DVD_ISO_ALL_ENGINES_FAILED]"
+                    "[DVD_ISO_ALL_ENGINES_FAILED]", "[DVD_MENU]", "[DVD_TITLE]",
+                    "[LIBVLC_NATIVE_LOG]", "[LIBVLC_EVENT]", "[LIBVLC_DVD_NAV]"
                 ).any(line::contains)
-                compact.take(if (diagnosticDetail) 1800 else 220)
+                compact.take(if (diagnosticDetail) 2600 else 300)
             }
+        val nativeLog = runCatching {
+            File(context.cacheDir, "cinemaflow-libvlc.log")
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.takeLast(12_000)
+                .orEmpty()
+        }.getOrElse { "Falha ao ler log nativo: ${it.javaClass.simpleName}: ${it.message}" }
         buildString {
-            appendLine("CINEMAFLOW • DIAGNÓSTICO")
+            appendLine("CINEMAFLOW • DIAGNÓSTICO PROFUNDO")
             appendLine("${appVersion(context)} | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
-            appendLine("Eventos recentes: ${relevant.size} (máx. 60; linhas compactadas)")
-            appendLine("---")
+            appendLine("Eventos recentes: ${relevant.size} (máx. 100; linhas compactadas)")
+            appendLine("--- EVENTOS DO APLICATIVO ---")
             relevant.forEach(::appendLine)
             if (relevant.isEmpty()) appendLine("Sem eventos.")
+            appendLine("--- LOG NATIVO LIBVLC (últimos 12 KB) ---")
+            appendLine(if (nativeLog.isBlank()) "Sem log nativo disponível." else nativeLog)
         }
     }
 
