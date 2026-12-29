@@ -552,8 +552,8 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                                 "DVD_MENU_REQUEST",
                                 "phase=button_pressed; backend=LibVLC; iso=$isoMode; cachedMenuTitleIndex=$dvdMenuTitleIndex; thread=${Thread.currentThread().name}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}"
                             )
-                            val menuIndex = dvdMenuTitleIndex
-                            if (menuIndex < 0) {
+                            val menuIndex = dvdMenuTitleIndex.takeIf { it >= 0 } ?: 0
+                            if (runCatching { mediaPlayer.getTitleCount() <= 0 }.getOrDefault(true)) {
                                 DiagnosticsLogger.record("DVD_MENU_ABORT", "reason=no_cached_menu_title; noNativeCall=true")
                                 Toast.makeText(context, "O LibVLC não identificou um título de menu neste DVD.", Toast.LENGTH_SHORT).show()
                             } else {
@@ -583,12 +583,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                                     Toast.makeText(context, "Falha ao solicitar o menu do DVD. Diagnóstico registrado.", Toast.LENGTH_LONG).show()
                                 }
                             }
-                        }) { Text("MENU PRINCIPAL", color = Color(0xFF63E4F2), fontSize = 10.sp) }
-                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Up, "UP") }) { Text("↑", color = Color.White, fontSize = 18.sp) }
-                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Left, "LEFT") }) { Text("←", color = Color.White, fontSize = 18.sp) }
-                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Activate, "ACTIVATE") }) { Text("OK", color = Color(0xFF63E4F2), fontSize = 11.sp) }
-                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Right, "RIGHT") }) { Text("→", color = Color.White, fontSize = 18.sp) }
-                        TextButton(onClick = { navigateDvd(MediaPlayer.Navigate.Down, "DOWN") }) { Text("↓", color = Color.White, fontSize = 18.sp) }
+                        }) { Text("MENU DO DISCO", color = Color(0xFF63E4F2), fontSize = 10.sp) }
                     }
                 }
             }
