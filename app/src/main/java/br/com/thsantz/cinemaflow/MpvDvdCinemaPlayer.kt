@@ -544,219 +544,187 @@ internal fun MpvDvdCinemaPlayer(
                         }
                     }
                 }
-                Row(
+                Column(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White)
-                    }
-                    IconButton(onClick = { engine?.command(arrayOf("seek", "-10", "relative")) }, enabled = loaded) {
-                        Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White)
-                    }
-                    IconButton(
-                        onClick = { engine?.setPropertyBoolean("pause", playing) },
-                        enabled = loaded,
-                        modifier = Modifier.size(46.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            if (playing) "Pausar" else "Reproduzir", tint = Color(0xFF07121C))
-                    }
-                    IconButton(onClick = { engine?.command(arrayOf("seek", "10", "relative")) }, enabled = loaded) {
-                        Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
-                    }
-                    TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
-                        enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text("INFO VÍDEO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
+                        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("seek", "-10", "relative")) }, enabled = loaded, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Replay10, "Voltar 10 segundos", tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = { engine?.setPropertyBoolean("pause", playing) },
+                            enabled = loaded,
+                            modifier = Modifier.size(42.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))
+                        ) {
+                            Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                if (playing) "Pausar" else "Reproduzir", tint = Color(0xFF07121C))
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("seek", "10", "relative")) }, enabled = loaded, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = Color.White)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { showVideoInfo = !showVideoInfo; if (showVideoInfo) engine?.let(::refreshVideoInfo) },
+                            enabled = loaded, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("INFO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
+                                fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(
                         onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdDebandEnabled
-                                val result = applyDvdNativePictureOptions(mpv, deband = next, sharpen = dvdSharpenEnabled)
-                                if (result.isSuccess) {
-                                    dvdDebandEnabled = next
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEBAND", "enabled=$next; backend=mpv-gpu; iterations=1; threshold=32; range=12; grain=8")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou o Deband GPU", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DEBAND_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(if (dvdDebandEnabled) "DEBAND: ON" else "DEBAND",
-                            color = if (dvdDebandEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdSharpenEnabled
-                                val result = applyDvdNativePictureOptions(mpv, deband = dvdDebandEnabled, sharpen = next)
-                                if (result.isSuccess) {
-                                    dvdSharpenEnabled = next
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_SHARPEN", "enabled=$next; backend=mpv-gpu; value=${if (next) "0.15" else "0"}")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou a nitidez GPU", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_SHARPEN_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(if (dvdSharpenEnabled) "NITIDEZ: ON" else "NITIDEZ",
-                            color = if (dvdSharpenEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdDenoiseEnabled
-                                val result = applyDvdVideoFilters(
-                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = next, deblock = dvdDeblockEnabled, upscale = dvdUpscaleEnabled,
-                                    upscaleMode = dvdUpscaleMode
-                                )
-                                if (result.isSuccess) {
-                                    dvdDenoiseEnabled = next
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DENOISE", "commandSent=true; filter=hqdn3d")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou HQDN3D", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(if (dvdDenoiseEnabled) "DENOISE: ON" else "DENOISE",
-                            color = if (dvdDenoiseEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdDeblockEnabled
-                                val result = applyDvdVideoFilters(
-                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = dvdDenoiseEnabled, deblock = next, upscale = dvdUpscaleEnabled,
-                                    upscaleMode = dvdUpscaleMode
-                                )
-                                if (result.isSuccess) {
-                                    dvdDeblockEnabled = next
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEBLOCK", "commandSent=true; filter=deblock")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou o filtro deblock", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DEBLOCK_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(if (dvdDeblockEnabled) "DEBLOCK: ON" else "DEBLOCK",
-                            color = if (dvdDeblockEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val next = !dvdUpscaleEnabled
-                                val result = applyDvdVideoFilters(
-                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
-                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled, upscale = next,
-                                    upscaleMode = dvdUpscaleMode
-                                )
-                                if (result.isSuccess) {
-                                    dvdUpscaleEnabled = next
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_UPSCALE", "commandSent=true; target=1920x1080; algorithm=$dvdUpscaleMode")
-                                } else {
-                                    Toast.makeText(context, "MPV recusou o upscale Lanczos", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            if (dvdUpscaleEnabled) "UPSCALE 1080P • ${dvdUpscaleMode.uppercase(Locale.ROOT)}: ON" else "UPSCALE 1080P: OFF",
-                            color = if (dvdUpscaleEnabled) Color(0xFF63E4F2) else Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            val mpv = engine
-                            if (mpv != null) {
-                                val nextMode = if (dvdUpscaleMode == "lanczos") "ewa_lanczos" else "lanczos"
-                                val result = runCatching {
-                                    if (dvdUpscaleEnabled) mpv.setPropertyString("scale", nextMode)
-                                    nextMode
-                                }
-                                result.onSuccess { selected ->
-                                    dvdUpscaleMode = selected
-                                    refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=$selected; active=$dvdUpscaleEnabled; renderer=vo-gpu")
-                                }.onFailure {
-                                    Toast.makeText(context, "Não foi possível alterar o algoritmo de upscale", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM_ERROR", it.message ?: it.javaClass.simpleName)
-                                }
-                            }
-                        },
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            "ALGORITMO: ${dvdUpscaleMode.uppercase(Locale.ROOT)}",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val frameFile = File(context.cacheDir, "cinemaflow-frame-${System.currentTimeMillis()}.png")
-                            val requested = runCatching {
-                                engine?.command(arrayOf("screenshot-to-file", frameFile.absolutePath, "video"))
-                                true
-                            }.getOrDefault(false)
-                            if (requested) {
-                                main.postDelayed({
-                                    saveFrameFileAsync(context, frameFile) { saved ->
-                                        Toast.makeText(
-                                            context,
-                                            if (saved) "Frame salvo em Imagens/CinemaFlow" else "Falha ao salvar o frame",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        DiagnosticsLogger.record("FRAME_CAPTURE", "backend=MPV; saved=$saved; iso=$isoMode")
-                                        frameFile.delete()
-                                    }
-                                }, 700L)
-                            } else {
-                                Toast.makeText(context, "Não foi possível capturar este frame", Toast.LENGTH_SHORT).show()
-                            }
+                        val frameFile = File(context.cacheDir, "cinemaflow-frame-${System.currentTimeMillis()}.png")
+                        val requested = runCatching {
+                        engine?.command(arrayOf("screenshot-to-file", frameFile.absolutePath, "video"))
+                        true
+                        }.getOrDefault(false)
+                        if (requested) {
+                        main.postDelayed({
+                        saveFrameFileAsync(context, frameFile) { saved ->
+                        Toast.makeText(
+                        context,
+                        if (saved) "Frame salvo em Imagens/CinemaFlow" else "Falha ao salvar o frame",
+                        Toast.LENGTH_SHORT
+                        ).show()
+                        DiagnosticsLogger.record("FRAME_CAPTURE", "backend=MPV; saved=$saved; iso=$isoMode")
+                        frameFile.delete()
+                        }
+                        }, 700L)
+                        } else {
+                        Toast.makeText(context, "Não foi possível capturar este frame", Toast.LENGTH_SHORT).show()
+                        }
                         },
                         enabled = loaded,
                         modifier = Modifier.size(36.dp)
-                    ) {
+                        ) {
                         Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("MELHORIA DE IMAGEM", color = Color(0xFF8FA6BD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                        onClick = {
+                        val mpv = engine
+                        if (mpv != null) {
+                        val next = !dvdDebandEnabled
+                        val result = applyDvdNativePictureOptions(mpv, deband = next, sharpen = dvdSharpenEnabled)
+                        if (result.isSuccess) {
+                        dvdDebandEnabled = next
+                        refreshVideoInfo(mpv)
+                        DiagnosticsLogger.record("DVD_DEBAND", "enabled=$next; backend=mpv-gpu; iterations=1; threshold=32; range=12; grain=8")
+                        } else {
+                        Toast.makeText(context, "MPV recusou o Deband GPU", Toast.LENGTH_SHORT).show()
+                        DiagnosticsLogger.record("DVD_DEBAND_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
+                        }
+                        }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                        Text(if (dvdDebandEnabled) "DEBAND: ON" else "DEBAND",
+                        color = if (dvdDebandEnabled) Color(0xFF63E4F2) else Color.White,
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                        onClick = {
+                        val mpv = engine
+                        if (mpv != null) {
+                        val next = !dvdSharpenEnabled
+                        val result = applyDvdNativePictureOptions(mpv, deband = dvdDebandEnabled, sharpen = next)
+                        if (result.isSuccess) {
+                        dvdSharpenEnabled = next
+                        refreshVideoInfo(mpv)
+                        DiagnosticsLogger.record("DVD_SHARPEN", "enabled=$next; backend=mpv-gpu; value=${if (next) "0.15" else "0"}")
+                        } else {
+                        Toast.makeText(context, "MPV recusou a nitidez GPU", Toast.LENGTH_SHORT).show()
+                        DiagnosticsLogger.record("DVD_SHARPEN_ERROR", result.exceptionOrNull()?.message ?: "property update failed")
+                        }
+                        }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                        Text(if (dvdSharpenEnabled) "NITIDEZ: ON" else "NITIDEZ",
+                        color = if (dvdSharpenEnabled) Color(0xFF63E4F2) else Color.White,
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("RESOLUÇÃO", color = Color(0xFF8FA6BD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                        onClick = {
+                        val mpv = engine
+                        if (mpv != null) {
+                        val next = !dvdUpscaleEnabled
+                        val result = applyDvdVideoFilters(
+                        mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
+                        denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled, upscale = next,
+                        upscaleMode = dvdUpscaleMode
+                        )
+                        if (result.isSuccess) {
+                        dvdUpscaleEnabled = next
+                        refreshVideoInfo(mpv)
+                        DiagnosticsLogger.record("DVD_UPSCALE", "commandSent=true; target=1920x1080; algorithm=$dvdUpscaleMode")
+                        } else {
+                        Toast.makeText(context, "MPV recusou o upscale Lanczos", Toast.LENGTH_SHORT).show()
+                        DiagnosticsLogger.record("DVD_UPSCALE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
+                        }
+                        }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                        Text(
+                        if (dvdUpscaleEnabled) "UPSCALE 1080P • ${dvdUpscaleMode.uppercase(Locale.ROOT)}: ON" else "UPSCALE 1080P: OFF",
+                        color = if (dvdUpscaleEnabled) Color(0xFF63E4F2) else Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                        )
+                        }
+                        TextButton(
+                        onClick = {
+                        val mpv = engine
+                        if (mpv != null) {
+                        val nextMode = if (dvdUpscaleMode == "lanczos") "ewa_lanczos" else "lanczos"
+                        val result = runCatching {
+                        if (dvdUpscaleEnabled) mpv.setPropertyString("scale", nextMode)
+                        nextMode
+                        }
+                        result.onSuccess { selected ->
+                        dvdUpscaleMode = selected
+                        refreshVideoInfo(mpv)
+                        DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM", "selected=$selected; active=$dvdUpscaleEnabled; renderer=vo-gpu")
+                        }.onFailure {
+                        Toast.makeText(context, "Não foi possível alterar o algoritmo de upscale", Toast.LENGTH_SHORT).show()
+                        DiagnosticsLogger.record("DVD_UPSCALE_ALGORITHM_ERROR", it.message ?: it.javaClass.simpleName)
+                        }
+                        }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                        Text(
+                        "ALGORITMO: ${dvdUpscaleMode.uppercase(Locale.ROOT)}",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                        )
+                        }
                     }
                 }
                 Slider(
@@ -791,13 +759,6 @@ internal fun MpvDvdCinemaPlayer(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = onTestLibVlc,
-                        enabled = loaded,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text("TESTAR LIBVLC", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    }
                     Box {
                         TextButton(onClick = {
                             engine?.let { refreshTrackLists(it); audioMenu = true }
