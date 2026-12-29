@@ -320,7 +320,17 @@ internal fun MpvDvdCinemaPlayer(
                     }
                 }
                 override fun eventProperty(property: String, value: Boolean) {
-                    main.post { if (property == "pause") playing = !value }
+                    main.post {
+                        when (property) {
+                            "pause" -> playing = !value
+                            "disc-menu-active" -> {
+                                dvdMenuActive = value
+                                status = if (value) "Menu do DVD ativo • toque no item para selecionar"
+                                    else if (loaded) "DVD • reprodução" else status
+                                DiagnosticsLogger.record("DVD_MENU_STATE", "active=$value")
+                            }
+                        }
+                    }
                 }
                 override fun event(eventId: Int) {
                     main.post {
