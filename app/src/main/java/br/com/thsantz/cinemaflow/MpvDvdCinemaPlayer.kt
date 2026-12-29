@@ -428,17 +428,16 @@ internal fun MpvDvdCinemaPlayer(
                     // disappear between transport controls on narrower displays.
                     Button(
                         onClick = {
-                            // Re-open the mounted ISO in DVD menu mode. This uses the
-                            // dvd://menu entry point instead of relying only on live discnav
-                            // commands, and asks libdvdnav to start at the authored VMGM menu.
-                            runCatching {
-                                engine?.command(arrayOf("loadfile", "dvd://menu", "replace"))
-                            }.onFailure {
-                                DiagnosticsLogger.record("DVD_MENU_ERROR", "dvd://menu: " + (it.message ?: it.javaClass.simpleName))
-                            }
+                            // Use the live DVD navigation command. Reloading dvd://menu
+                            // ends the current title on this libmpv build instead of
+                            // entering the authored root menu.
+                            runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                .onFailure {
+                                    DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "discnav menu failed")
+                                }
                             dvdNavigationVisible = true
-                            status = "Abrindo menu principal do disco…"
-                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=loadfile-dvd-menu; loaded=$loaded; dvdDevice=" + (stagedIsoPath ?: "unknown"))
+                            status = "Comando de menu enviado ao DVD"
+                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=discnav-menu; loaded=$loaded; dvdDevice=" + (stagedIsoPath ?: "unknown"))
                         },
                         enabled = loaded,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -449,19 +448,7 @@ internal fun MpvDvdCinemaPlayer(
                     ) {
                         Icon(Icons.Default.Menu, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("MENU PRINCIPAL  •  CAPÍTULOS / EXTRAS", fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            runCatching { engine?.command(arrayOf("discnav", "menu")) }
-                                .onFailure { DiagnosticsLogger.record("DVD_MENU_ERROR", it.message ?: "command failed") }
-                            dvdNavigationVisible = true
-                            DiagnosticsLogger.record("DVD_MENU_REQUEST", "action=title-set-menu; loaded=$loaded")
-                        },
-                        enabled = loaded,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("MENU DO TÍTULO", color = Color.White)
+                        Text("MENU DO DVD  •  CAPÍTULOS / EXTRAS", fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(
