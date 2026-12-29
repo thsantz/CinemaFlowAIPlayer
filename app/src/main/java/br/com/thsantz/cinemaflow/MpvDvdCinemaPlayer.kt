@@ -621,41 +621,41 @@ internal fun MpvDvdCinemaPlayer(
                         onClick = {
                             val mpv = engine
                             if (mpv != null) {
-                                val next = !dvdDeinterlaceEnabled
+                                val next = !dvdDenoiseEnabled
                                 val result = applyDvdVideoFilters(
-                                    mpv, yadif = next, bwdif = false,
-                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
-                                    upscale = dvdUpscaleEnabled,
+                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
+                                    denoise = next, deblock = dvdDeblockEnabled, upscale = dvdUpscaleEnabled,
                                     upscaleMode = dvdUpscaleMode
                                 )
                                 if (result.isSuccess) {
-                                    dvdDeinterlaceEnabled = next
-                                    dvdBwdifEnabled = false
+                                    dvdDenoiseEnabled = next
                                     refreshVideoInfo(mpv)
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE", "commandSent=true; filter=yadif; mode=send_frame; cadence=original; outputFps=${mpv.getPropertyDouble("estimated-vf-fps") ?: -1.0}")
+                                    DiagnosticsLogger.record("DVD_DENOISE", "commandSent=true; filter=hqdn3d")
                                 } else {
-                                    Toast.makeText(context, "MPV recusou o filtro YADIF", Toast.LENGTH_SHORT).show()
-                                    DiagnosticsLogger.record("DVD_DEINTERLACE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
+                                    Toast.makeText(context, "MPV recusou HQDN3D", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "setPropertyString(vf) failed")
                                 }
                             }
                         },
-                        enabled = false,
+                        enabled = loaded,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text("YADIF: INDISPONÍVEL",
-                            color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
+                        Text(if (dvdDenoiseEnabled) "DENOISE: ON" else "DENOISE",
+                            color = if (dvdDenoiseEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     TextButton(
                         onClick = {
                             val mpv = engine
                             if (mpv != null) {
-                                val next = !dvdBwdifEnabled
+                                val next = !dvdDeblockEnabled
                                 val result = applyDvdVideoFilters(
-                                    mpv, yadif = false, bwdif = next,
-                                    denoise = dvdDenoiseEnabled, deblock = dvdDeblockEnabled,
-                                    upscale = dvdUpscaleEnabled,
+                                    mpv, yadif = dvdDeinterlaceEnabled, bwdif = dvdBwdifEnabled,
+                                    denoise = dvdDenoiseEnabled, deblock = next, upscale = dvdUpscaleEnabled,
                                     upscaleMode = dvdUpscaleMode
+                                )
+                                if (result.isSuccess) {
+                                    dvdDeblockEnabled = next
                                     refreshVideoInfo(mpv)
                                     DiagnosticsLogger.record("DVD_DEBLOCK", "commandSent=true; filter=deblock")
                                 } else {
@@ -960,4 +960,3 @@ private fun formatDvdTime(seconds: Float): String {
     val total = seconds.toInt().coerceAtLeast(0)
     return String.format(Locale.ROOT, "%02d:%02d", total / 60, total % 60)
 }
-
