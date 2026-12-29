@@ -268,6 +268,12 @@ internal fun MpvDvdCinemaPlayer(
                             "prefix=$prefix; level=$level; message=${text.take(600)}"
                         )
                     }
+                    if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+                        main.post {
+                            status = "Erro MPV: ${text.take(100)}"
+                            Toast.makeText(context, "MPV: ${text.take(140)}", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             }
             val observer = object : MPVLib.EventObserver {
@@ -294,7 +300,10 @@ internal fun MpvDvdCinemaPlayer(
                         when (property) {
                             "time-pos" -> if (!scrubbing) position = value.toFloat().coerceAtLeast(0f)
                             "duration" -> duration = value.toFloat().coerceAtLeast(0f)
-                            "estimated-vf-fps" -> engine?.let { refreshVideoInfo(it) }
+                            "estimated-vf-fps" -> {
+                                DiagnosticsLogger.record("DVD_OUTPUT_FPS", "estimatedVfFps=${String.format(Locale.ROOT, "%.3f", value)}")
+                                engine?.let { refreshVideoInfo(it) }
+                            }
                         }
                     }
                 }
