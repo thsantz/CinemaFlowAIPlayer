@@ -264,11 +264,10 @@ internal fun MpvDvdCinemaPlayer(
             var fileLoaded = false
             val logObserver = object : MPVLib.LogObserver {
                 override fun logMessage(prefix: String, level: Int, text: String) {
+                    // Persist the native message independently of the 100-event UI history.
+                    // This captures AVFilterGraph/FFmpeg errors even during noisy FPS updates.
                     if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN) {
-                        DiagnosticsLogger.record(
-                            "MPV_NATIVE_LOG",
-                            "prefix=$prefix; level=$level; message=${text.take(600)}"
-                        )
+                        DiagnosticsLogger.recordMpvNative(prefix, level, text)
                     }
                     if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
                         main.post {
