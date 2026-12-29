@@ -75,6 +75,14 @@ write_meson_builder() {
   cat > "scripts/$name.sh" <<'EOF'
 #!/bin/bash -e
 . ../../include/path.sh
+# Ensure dependent Meson builds resolve the staged cross-compiled libraries
+# and their normalized pkg-config metadata, rather than host/stale .pc files.
+export PKG_CONFIG_PATH="$prefix_dir/usr/local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+if [ "$component" = "dvdread" ]; then
+  echo "=== dvdread pkg-config resolution ==="
+  pkg-config --variable=pcfiledir libdvdcss
+  pkg-config --libs libdvdcss
+fi
 build=_build$ndk_suffix
 if [ "$1" = "clean" ]; then rm -rf "$build"; exit 0; fi
 if [ "$1" != "build" ]; then exit 255; fi
