@@ -294,6 +294,7 @@ internal fun MpvDvdCinemaPlayer(
                         when (property) {
                             "time-pos" -> if (!scrubbing) position = value.toFloat().coerceAtLeast(0f)
                             "duration" -> duration = value.toFloat().coerceAtLeast(0f)
+                            "estimated-vf-fps" -> engine?.let { refreshVideoInfo(it) }
                         }
                     }
                 }
@@ -371,12 +372,13 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                         mpv.observeProperty("disc-menu-active", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                        mpv.observeProperty("estimated-vf-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                         mpv.attachSurface(holder.surface)
                         engine = mpv
                         val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; deinterlace=YADIF-send_frame")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; nativeDeinterlace=off; optionalFilters=off")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
@@ -414,6 +416,7 @@ internal fun MpvDvdCinemaPlayer(
                     runCatching { mpv.setPropertyString("vo", "null") }
                     runCatching { mpv.detachSurface() }
                     runCatching { mpv.removeObserver(observer) }
+                    runCatching { mpv.removeLogObserver(logObserver) }
                     runCatching { mpv.destroy() }
                 }
                 engine = null
