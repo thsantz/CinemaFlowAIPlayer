@@ -78,6 +78,8 @@ internal fun MpvDvdCinemaPlayer(
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var dvdUpscaleEnabled by remember(uri) { mutableStateOf(false) }
     var dvdDeinterlaceEnabled by remember(uri) { mutableStateOf(true) }
+    var dvdDenoiseEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdDeblockEnabled by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -142,6 +144,8 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("PROCESSAMENTO DVD")
             appendLine("Desentrelaçamento: ${if (dvdDeinterlaceEnabled) "YADIF • send_frame (cadência original)" else "Desativado"}")
             appendLine("Upscale: ${if (dvdUpscaleEnabled) "1920 × 1080 • Lanczos" else "Desativado"}")
+            appendLine("Redução de ruído: ${if (dvdDenoiseEnabled) "HQDN3D • leve" else "Desativada"}")
+            appendLine("Redução de blocos: ${if (dvdDeblockEnabled) "FFmpeg deblock • weak • bloco 8" else "Desativada"}")
             if (dvdUpscaleEnabled && width > 0 && height > 0) {
                 val factor = minOf(1920f / width, 1080f / height)
                 val outW = (width * factor).toInt()
@@ -524,6 +528,58 @@ internal fun MpvDvdCinemaPlayer(
                     ) {
                         Text(if (dvdDeinterlaceEnabled) "YADIF: ON" else "YADIF: OFF",
                             color = if (dvdDeinterlaceEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdDenoiseEnabled
+                                val result = runCatching {
+                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_denoise:lavfi=[hqdn3d=1.5:1.5:6:6]"))
+                                    else mpv.command(arrayOf("vf", "remove", "@dvd_denoise"))
+                                }
+                                if (result.isSuccess) {
+                                    dvdDenoiseEnabled = next
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DENOISE", "enabled=$next; filter=hqdn3d; lumaSpatial=1.5; chromaSpatial=1.5; temporal=6")
+                                } else {
+                                    Toast.makeText(context, "Não foi possível aplicar a redução de ruído", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DENOISE_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdDenoiseEnabled) "DENOISE: ON" else "DENOISE",
+                            color = if (dvdDenoiseEnabled) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = {
+                            val mpv = engine
+                            if (mpv != null) {
+                                val next = !dvdDeblockEnabled
+                                val result = runCatching {
+                                    if (next) mpv.command(arrayOf("vf", "add", "@dvd_deblock:lavfi=[deblock=filter=weak:block=8]"))
+                                    else mpv.command(arrayOf("vf", "remove", "@dvd_deblock"))
+                                }
+                                if (result.isSuccess) {
+                                    dvdDeblockEnabled = next
+                                    refreshVideoInfo(mpv)
+                                    DiagnosticsLogger.record("DVD_DEBLOCK", "enabled=$next; filter=deblock; mode=weak; block=8")
+                                } else {
+                                    Toast.makeText(context, "Não foi possível aplicar a redução de blocos", Toast.LENGTH_SHORT).show()
+                                    DiagnosticsLogger.record("DVD_DEBLOCK_ERROR", result.exceptionOrNull()?.message ?: "filter command failed")
+                                }
+                            }
+                        },
+                        enabled = loaded,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(if (dvdDeblockEnabled) "DEBLOCK: ON" else "DEBLOCK",
+                            color = if (dvdDeblockEnabled) Color(0xFF63E4F2) else Color.White,
                             fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     TextButton(
