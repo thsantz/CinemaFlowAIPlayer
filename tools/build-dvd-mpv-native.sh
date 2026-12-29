@@ -92,8 +92,14 @@ fi
 build=_build$ndk_suffix
 if [ "$1" = "clean" ]; then rm -rf "$build"; exit 0; fi
 if [ "$1" != "build" ]; then exit 255; fi
-meson setup "$build" --cross-file "$prefix_dir/crossfile.txt" \
-  --default-library=shared --libdir=lib --prefix=/usr/local
+meson_args=(--default-library=shared --libdir=lib --prefix=/usr/local)
+if [ "$component" = "dvdread" ]; then
+  # Avoid Meson's broken direct-link handling for libdvdcss in this Android
+  # cross build. libdvdread supports loading libdvdcss with dlopen(); the
+  # library is still packaged beside libdvdread in the final AAR.
+  meson_args+=(-Dlibdvdcss=disabled)
+fi
+meson setup "$build" --cross-file "$prefix_dir/crossfile.txt" "${meson_args[@]}"
 ninja -C "$build" -j"$cores"
 DESTDIR="$prefix_dir" ninja -C "$build" install
 if [ "$component" = "dvdcss" ]; then
