@@ -299,11 +299,12 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("vo", "gpu")
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
-                        mpv.setOptionString("hwdec", "mediacodec-copy")
-                        // Use YADIF for broader libavfilter compatibility on Android DVD surfaces.
-                        // send_frame preserves the source frame cadence; it deinterlaces without doubling FPS.
-                        // NTSC remains ~29.97 fps and PAL remains 25 fps.
-                        mpv.setOptionString("vf", "lavfi=[yadif=mode=send_frame:parity=auto:deint=interlaced]")
+                        // Diagnose black DVD video: force software MPEG-2 decode and use
+                        // mpv's native deinterlace switch instead of the lavfi vf chain.
+                        // This avoids a failing MediaCodec-copy/lavfi path on some Android GPUs.
+                        // Native deinterlacing keeps the original cadence (NTSC ~29.97 / PAL 25).
+                        mpv.setOptionString("hwdec", "no")
+                        mpv.setOptionString("deinterlace", "yes")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -325,7 +326,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; deinterlace=yadif(send_frame)")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; deinterlace=native")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
