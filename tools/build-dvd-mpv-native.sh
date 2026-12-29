@@ -88,15 +88,15 @@ if [ "$component" = "dvdcss" ]; then
   # of being passed to ld.lld as an input library. Normalize Libs to -L/-l.
   cat > "$prefix_dir/usr/local/lib/pkgconfig/libdvdcss.pc" <<'PC'
 prefix=/usr/local
-exec_prefix=\${prefix}
-libdir=\${prefix}/lib
-includedir=\${prefix}/include
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
 
 Name: libdvdcss
 Description: VideoLAN DVD CSS access library
 Version: 1.6.0
-Libs: -L\${libdir} -ldvdcss
-Cflags: -I\${includedir}
+Libs: -L${libdir} -ldvdcss
+Cflags: -I${includedir}
 PC
   echo "=== normalized libdvdcss pkg-config flags ==="
   PKG_CONFIG_PATH="$prefix_dir/usr/local/lib/pkgconfig" pkg-config --libs libdvdcss
