@@ -195,16 +195,19 @@ test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
 test -f "$PREFIX/lib/libavfilter.so"
 
-# Validate the actual shared-library registries, not only FFmpeg config macros.
-# The previous APK contained HQDN3D only and lacked MPV's discnav command string.
+# Confirm that each enabled filter implementation is linked into the
+# shared object. Android linker optimization can make filter-name strings
+# unsuitable as the only test of the final native registry.
 for filter in hqdn3d deblock yadif bwdif; do
-  strings "$PREFIX/lib/libavfilter.so" | grep -Fxq "$filter" || {
-    echo "FFmpeg filter $filter is missing from the final libavfilter registry" >&2
+  symbol="ff_vf_$filter"
+  if ! readelf -Ws "$PREFIX/lib/libavfilter.so" | grep -Eq "[[:space:]]${symbol}([[:space:]]|$)"; then
+    echo "FFmpeg filter implementation $symbol is not linked into libavfilter.so" >&2
     exit 1
-  }
+  fi
+  echo "$filter: linked ($symbol)"
 done
-strings "$PREFIX/lib/libmpv.so" | grep -Fxq "discnav" || {
-  echo "MPV discnav command is missing from the final libmpv command registry" >&2
+readelf -Ws "$PREFIX/lib/libmpv.so" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' || {
+  echo "MPV discnav command implementation is not linked into libmpv.so" >&2
   exit 1
 }
 
