@@ -72,7 +72,7 @@ s = p.read_text()
 needle = "\t--enable-muxer=mov,matroska,mpegts"
 if needle not in s:
     raise SystemExit("Could not locate FFmpeg configure options")
-s = s.replace(needle, needle + "\n\t--enable-avfilter --enable-filter=hqdn3d,deblock,yadif,bwdif", 1)
+s = s.replace(needle, needle, 1)
 p.write_text(s)
 
 p = Path("scripts/mpv.sh")
@@ -179,12 +179,6 @@ write_meson_builder "dvdnav"
 PREFIX="$MPV_ROOT/buildscripts/prefix/arm64"
 FFMPEG_CONFIG="$MPV_ROOT/buildscripts/deps/ffmpeg/_build_arm64/config_components.h"
 MPV_LOG="$MPV_ROOT/buildscripts/deps/mpv/_build_arm64/meson-logs/meson-log.txt"
-for filter in HQDN3D DEBLOCK YADIF BWDIF; do
-  grep -Eq "^#define CONFIG_${filter}_FILTER 1" "$FFMPEG_CONFIG" || {
-    echo "FFmpeg filter ${filter} was not built" >&2
-    exit 1
-  }
-done
 grep -q "Run-time dependency dvdnav found: YES" "$MPV_LOG" || {
   echo "MPV was built without libdvdnav" >&2
   exit 1
@@ -195,17 +189,6 @@ test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
 test -f "$PREFIX/lib/libavfilter.so"
 
-# Confirm that each enabled filter implementation is linked into the
-# shared object. Android linker optimization can make filter-name strings
-# unsuitable as the only test of the final native registry.
-for filter in hqdn3d deblock yadif bwdif; do
-  symbol="ff_vf_$filter"
-  if ! readelf -Ws "$PREFIX/lib/libavfilter.so" | grep -Eq "[[:space:]]${symbol}([[:space:]]|$)"; then
-    echo "FFmpeg filter implementation $symbol is not linked into libavfilter.so" >&2
-    exit 1
-  fi
-  echo "$filter: linked ($symbol)"
-done
 readelf -Ws "$PREFIX/lib/libmpv.so" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' || {
   echo "MPV discnav command implementation is not linked into libmpv.so" >&2
   exit 1
@@ -275,6 +258,6 @@ rm -f "$OUT"
 (cd "$WORK/aar" && zip -qr "$OUT" .)
 sha256sum "$OUT" | awk '{print $1}' > "$OUT.sha256"
 unzip -t "$OUT" >/dev/null
-echo "Built MPV 0.42.0 + DVD menu navigation + FFmpeg filters."
+echo "Built MPV 0.42.0 + DVD menu navigation (no optional picture filters)."
 echo "AAR: $OUT"
 echo "SHA256: $(cat "$OUT.sha256")"
