@@ -325,7 +325,7 @@ internal fun MpvDvdCinemaPlayer(
                                     dvdMenuActive = false
                                     refreshVideoInfo(mpv)
                                 }
-                                DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; directFd=true")
+                                DiagnosticsLogger.record("MPV_DVD_LOADED", "iso=" + isoMode + "; input=" + (if (isoMode) "dvd://menu" else directFdInput) + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd"))
                             }
                             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                                 if (!fileLoaded) {
@@ -381,7 +381,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("estimated-vf-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                         mpv.attachSurface(holder.surface)
                         engine = mpv
-                        val input = if (isoMode) "dvd://" else directFdInput
+                        val input = if (isoMode) "dvd://menu" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
                         DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; nativeDeinterlace=off; optionalFilters=off")
@@ -517,9 +517,9 @@ internal fun MpvDvdCinemaPlayer(
                         if (isoMode) {
                             TextButton(
                                 onClick = {
-                                    runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
-                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=title-menu;sent=true") }
-                                        .onFailure { DiagnosticsLogger.record("DVD_MENU_COMMAND_ERROR", it.message ?: "title-menu failed") }
+                                    runCatching { engine?.command(arrayOf("loadfile", "dvd://menu", "replace")) }
+                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=reload-dvd-menu;input=dvd://menu;sent=true") }
+                                        .onFailure { DiagnosticsLogger.record("DVD_MENU_COMMAND_ERROR", it.message ?: "dvd menu reload failed") }
                                 },
                                 enabled = loaded,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
