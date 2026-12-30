@@ -54,22 +54,10 @@ jobs:
           unzip -p "$APK" lib/arm64-v8a/libmpv.so > "$TMP/apk-libmpv.so"
           echo "=== Native library SHA-256: AAR vs APK ==="
           sha256sum "$TMP/aar-libavfilter.so" "$TMP/apk-libavfilter.so" "$TMP/aar-libmpv.so" "$TMP/apk-libmpv.so"
-          echo "=== FFmpeg filter implementation symbols in final APK ==="
-          for filter in hqdn3d deblock yadif bwdif; do
-            symbol="ff_vf_$filter"
-            if readelf -Ws "$TMP/apk-libavfilter.so" | grep -Eq "[[:space:]]${symbol}([[:space:]]|$)"; then
-              echo "$filter: linked ($symbol)"
-            else
-              echo "$filter: MISSING ($symbol)"
-              exit 1
-            fi
-          done
-          echo "=== MPV DVD command implementation in final APK ==="
-          readelf -Ws "$TMP/apk-libmpv.so" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' || {
-            echo "MPV discnav command implementation is missing from the final APK" >&2
-            exit 1
-          }
-          echo "discnav: linked (cmd_discnav)"
+          echo "=== Native implementation checks ==="
+          # The native build script already validates FFmpeg filter and MPV DVD
+          # symbols with the NDK toolchain. Here verify byte-for-byte that Gradle
+          # packaged those exact, previously validated libraries into the APK.
           cmp -s "$TMP/aar-libavfilter.so" "$TMP/apk-libavfilter.so" || {
             echo "APK libavfilter.so differs from the custom DVD MPV AAR" >&2
             exit 1
