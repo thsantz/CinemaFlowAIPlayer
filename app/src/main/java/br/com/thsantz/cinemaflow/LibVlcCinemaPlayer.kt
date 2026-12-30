@@ -311,9 +311,11 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     val duplicate = ParcelFileDescriptor.dup(descriptor.fileDescriptor)
                     Os.lseek(duplicate.fileDescriptor, 0L, OsConstants.SEEK_SET)
                     try {
+                        val startedAt = android.os.SystemClock.elapsedRealtime()
                         ParcelFileDescriptor.AutoCloseInputStream(duplicate).use { input ->
-                            partial.outputStream().buffered(1024 * 1024).use { output ->
-                                val buffer = ByteArray(1024 * 1024)
+                            partial.outputStream().buffered(4 * 1024 * 1024).use { output ->
+                                // Larger sequential reads reduce per-call overhead on multi-GB SAF/FUSE images.
+                                val buffer = ByteArray(8 * 1024 * 1024)
                                 var copied = 0L
                                 var lastReported = 0L
                                 while (true) {
@@ -321,14 +323,19 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                                     if (count < 0) break
                                     output.write(buffer, 0, count)
                                     copied += count
-                                    if (copied - lastReported >= 256L * 1024L * 1024L) {
+                                    if (copied - lastReported >= 512L * 1024L * 1024L) {
                                         lastReported = copied
+                                        val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+                                        val rateMiBps = copied.toDouble() / (1024.0 * 1024.0) * 1000.0 / elapsedMs
                                         DiagnosticsLogger.record("DVD_ISO_STAGE_PROGRESS",
-                                            "copiedBytes=$copied; totalBytes=$sourceSize; percent=${(copied * 100L / sourceSize.coerceAtLeast(1L))}")
+                                            "copiedBytes=$copied; totalBytes=$sourceSize; percent=${(copied * 100L / sourceSize.coerceAtLeast(1L))}; averageMiBps=${"%.1f".format(java.util.Locale.ROOT, rateMiBps)}")
                                     }
                                 }
                                 output.flush()
                                 check(copied == sourceSize) { "Cópia temporária incompleta: $copied/$sourceSize bytes." }
+                                val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+                                DiagnosticsLogger.record("DVD_ISO_STAGE_COMPLETE",
+                                    "bytes=$copied; elapsedMs=$elapsedMs; averageMiBps=${"%.1f".format(java.util.Locale.ROOT, copied.toDouble() / (1024.0 * 1024.0) * 1000.0 / elapsedMs)}")
                             }
                         }
                     } catch (t: Throwable) {
@@ -352,16 +359,12 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     addOption(":file-caching=1500")
                     // Do not pass :no-dvdnav-menu: it explicitly suppresses
                     // the DVD navigation menus (chapters/extras/root menu).
-                    addOption(":deinterlace=1")
-                    addOption(":deinterlace-mode=yadif")
                 }
             } else {
                 Media(libVlc, fdPath).apply {
                     // SAF descriptors have no .VOB filename for automatic demux detection.
                     addOption(":demux=ps")
                     addOption(":avcodec-hw=any")
-                    addOption(":deinterlace=1")
-                    addOption(":deinterlace-mode=yadif")
                     addOption(":file-caching=500")
                 }
             }
