@@ -553,7 +553,7 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                                 "phase=button_pressed; backend=LibVLC; iso=$isoMode; cachedMenuTitleIndex=$dvdMenuTitleIndex; thread=${Thread.currentThread().name}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}"
                             )
                             val menuIndex = dvdMenuTitleIndex.takeIf { it >= 0 } ?: 0
-                            if (runCatching { mediaPlayer.getTitleCount() <= 0 }.getOrDefault(true)) {
+                            if (runCatching { mediaPlayer.getTitles()?.isEmpty() != false }.getOrDefault(true)) {
                                 DiagnosticsLogger.record("DVD_MENU_ABORT", "reason=no_cached_menu_title; noNativeCall=true")
                                 Toast.makeText(context, "O LibVLC não identificou um título de menu neste DVD.", Toast.LENGTH_SHORT).show()
                             } else {
