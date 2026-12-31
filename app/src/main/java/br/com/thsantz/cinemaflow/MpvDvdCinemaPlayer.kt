@@ -250,7 +250,7 @@ internal fun MpvDvdCinemaPlayer(
                 override fun logMessage(prefix: String, level: Int, text: String) {
                     // Persist the native message independently of the 100-event UI history.
                     // This captures AVFilterGraph/FFmpeg errors even during noisy FPS updates.
-                    if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN) {
+                    if (level <= 5) {
                         DiagnosticsLogger.recordMpvNative(prefix, level, text)
                     }
                     if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
@@ -347,7 +347,9 @@ internal fun MpvDvdCinemaPlayer(
                 override fun surfaceCreated(holder: SurfaceHolder) {
                     if (engine != null) return
                     try {
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=create_begin; iso=$isoMode; path=$path; exists=${File(path).exists()}; readable=${File(path).canRead()}; bytes=${File(path).length()}")
                         val mpv = MPVLib.create(host) ?: error("MPVLib.create retornou null")
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=create_complete")
                         mpv.setOptionString("vo", "gpu")
                         mpv.setOptionString("disc-menu", "yes")
                         mpv.setOptionString("gpu-context", "android")
@@ -368,11 +370,13 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("video-sync", "audio")
                         mpv.setOptionString("framedrop", "vo")
                         mpv.addLogObserver(logObserver)
-                        val logRequest = mpv.requestLogMessages("warn")
-                        DiagnosticsLogger.record("MPV_LOG_CAPTURE", "level=warn; result=$logRequest")
+                        val logRequest = mpv.requestLogMessages("debug")
+                        DiagnosticsLogger.record("MPV_LOG_CAPTURE", "level=debug; result=$logRequest")
                         if (isoMode) mpv.setOptionString("dvd-device", path)
                         else mpv.setOptionString("demuxer-lavf-format", "mpeg")
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=init_begin")
                         mpv.init()
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=init_complete")
                         val runtimeVersion = runCatching { mpv.getPropertyString("mpv-version") }.getOrNull() ?: "indisponível"
                         val runtimeConfig = runCatching { mpv.getPropertyString("mpv-configuration") }.getOrNull() ?: "indisponível"
                         val menuOption = runCatching { mpv.getPropertyString("options/disc-menu") }.getOrNull() ?: "indisponível"
@@ -390,10 +394,14 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                         mpv.observeProperty("disc-menu-active", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.observeProperty("estimated-vf-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=attach_surface_begin; valid=${holder.surface.isValid}")
                         mpv.attachSurface(holder.surface)
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=attach_surface_complete")
                         engine = mpv
                         val input = if (isoMode) "dvd://menu" else directFdInput
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=loadfile_begin; input=$input")
                         mpv.command(arrayOf("loadfile", input))
+                        DiagnosticsLogger.record("MPV_BOOT_STEP", "step=loadfile_command_sent")
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
                         DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd") + "; hwdec=no; nativeDeinterlace=off; optionalFilters=off")
                     } catch (t: Throwable) {
