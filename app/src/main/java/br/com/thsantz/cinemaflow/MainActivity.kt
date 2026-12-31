@@ -418,6 +418,7 @@ private fun CinemaPlayer(
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(90) }
+    var interpolationMenu by remember { mutableStateOf(false) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
@@ -977,13 +978,13 @@ private fun CinemaPlayer(
                                 color = Color(0xFF8DA6C2), fontSize = 8.sp)
                         }
                         Box {
-                            TextButton(onClick = { speedMenu = true }) {
+                            TextButton(onClick = { interpolationMenu = true }) {
                                 Text("${interpolationTargetFps} FPS", color = Color(0xFF63E4F2), fontSize = 9.sp)
                             }
-                            DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                            DropdownMenu(expanded = interpolationMenu, onDismissRequest = { interpolationMenu = false }) {
                                 listOf(60, 90).forEach { fps ->
                                     DropdownMenuItem(text = { Text("Até $fps FPS") },
-                                        onClick = { interpolationTargetFps = fps; speedMenu = false })
+                                        onClick = { interpolationTargetFps = fps; interpolationMenu = false })
                                 }
                             }
                         }
