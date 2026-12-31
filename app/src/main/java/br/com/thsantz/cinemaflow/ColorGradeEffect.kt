@@ -68,7 +68,7 @@ internal class ColorGradeEffect : RgbMatrix {
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
         bypassProcessing ||
-            inputWidth > 1920 || inputHeight > 1080 ||
+            maxOf(inputWidth, inputHeight) > 1920 || minOf(inputWidth, inputHeight) > 1080 ||
             (saturationPercent == 100f &&
                 contrastPercent == 0f &&
                 brightnessPercent == 0f &&
