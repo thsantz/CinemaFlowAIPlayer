@@ -6,9 +6,8 @@ import androidx.media3.effect.RgbMatrix
 /**
  * Mutable single-pass SDR grade.
  *
- * The neutral UI position (100%) includes a restrained +5% saturation baseline to
- * compensate for the slightly muted appearance of many SDR transfers. HDR frames are
- * intentionally left untouched until they are explicitly tone-mapped to SDR.
+ * All controls start at a mathematically neutral value. HDR frames are intentionally
+ * left untouched so the source transfer and dynamic range are preserved.
  */
 @UnstableApi
 internal class ColorGradeEffect : RgbMatrix {
