@@ -182,8 +182,13 @@ internal fun MpvDvdCinemaPlayer(
     LaunchedEffect(uri, isoMode) {
         var opened: ParcelFileDescriptor? = null
         try {
-            opened = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(uri, "r") }
-            if (opened != null && isoMode) {
+            // ISO input is read through ContentResolver's stream below; it does not
+            // need a ParcelFileDescriptor. VOB still uses a seekable native fd.
+            if (!isoMode) {
+                opened = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(uri, "r") }
+                checkNotNull(opened) { "O Android não forneceu um descritor para o arquivo VOB." }
+            }
+            if (isoMode) {
                 val staged = withContext(Dispatchers.IO) {
                     // SAF providers may return a pipe instead of a seekable descriptor
                     // (statSize=-1; dup()+lseek() then fails). DVD navigation requires
@@ -289,13 +294,12 @@ internal fun MpvDvdCinemaPlayer(
     DisposableEffect(uri, descriptor, stagedIsoPath, surface, activity) {
         val fd = descriptor
         val host = activity
-        if (fd == null || host == null || (isoMode && stagedIsoPath == null)) {
+        if ((fd == null && !isoMode) || host == null || (isoMode && stagedIsoPath == null)) {
             onDispose { }
         } else {
-            val path = if (isoMode) stagedIsoPath!! else "/proc/self/fd/" + fd.fd
-            // mpv has a native fd:// protocol; use the already-open SAF descriptor for VOB
-            // so the demuxer gets a seekable stream without reopening a procfs symlink.
-            val directFdInput = "fd://" + fd.fd
+            val path = if (isoMode) stagedIsoPath!! else "/proc/self/fd/" + fd!!.fd
+            // mpv has a native fd:// protocol; use the already-open SAF descriptor for VOB.
+            val directFdInput = "fd://" + (fd?.fd ?: -1)
             var fileLoaded = false
             val logObserver = object : MPVLib.LogObserver {
                 override fun logMessage(prefix: String, level: Int, text: String) {
