@@ -121,6 +121,13 @@ object DiagnosticsLogger {
                 ?.takeLast(24_000)
                 .orEmpty()
         }.getOrElse { "Falha ao ler log nativo MPV: ${it.javaClass.simpleName}: ${it.message}" }
+        val mpvStartupTrace = runCatching {
+            File(context.cacheDir, "cinemaflow-mpv-startup.log")
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.takeLast(12_000)
+                .orEmpty()
+        }.getOrElse { "Falha ao ler rastreamento nativo MPV: ${it.javaClass.simpleName}: ${it.message}" }
         val nativeLog = runCatching {
             File(context.cacheDir, "cinemaflow-libvlc.log")
                 .takeIf { it.isFile }
@@ -137,6 +144,8 @@ object DiagnosticsLogger {
             if (relevant.isEmpty()) appendLine("Sem eventos.")
             appendLine("--- LOG NATIVO MPV (últimos 24 KB) ---")
             appendLine(if (mpvNativeLog.isBlank()) "Sem log nativo MPV disponível." else mpvNativeLog)
+            appendLine("--- RASTREAMENTO DE INICIALIZAÇÃO MPV (últimos 12 KB) ---")
+            appendLine(if (mpvStartupTrace.isBlank()) "Sem rastreamento nativo MPV disponível." else mpvStartupTrace)
             appendLine("--- LOG NATIVO LIBVLC (últimos 12 KB) ---")
             appendLine(if (nativeLog.isBlank()) "Sem log nativo disponível." else nativeLog)
         }
