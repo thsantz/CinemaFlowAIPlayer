@@ -234,6 +234,81 @@ readelf -Ws "$BUILT_LIBMPV" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' |
 LIBMPV_ANDROID="$WORK/libmpv-android"
 git clone --filter=blob:none https://github.com/jarnedemeulemeester/libmpv-android.git "$LIBMPV_ANDROID"
 git -C "$LIBMPV_ANDROID" checkout --detach "$LIBMPV_ANDROID_COMMIT"
+
+# Instrument the JNI create boundary with a cache-persisted trace. Android's
+# Java uncaught-exception handler cannot see SIGSEGV/abort/native process death.
+JNI_MAIN="$LIBMPV_ANDROID/libmpv/src/main/cpp/main.cpp"
+python3 - "$JNI_MAIN" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+anchor = "static void prepare_environment(JNIEnv *env, MPVInstance* instance) {"
+helper = r"""
+// Persist native startup checkpoints before mpv's Java log observer exists.
+static void mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step) {
+    if (!env || !appctx) return;
+    jclass contextClass = env->GetObjectClass(appctx);
+    if (!contextClass) return;
+    jmethodID getCacheDir = env->GetMethodID(contextClass, "getCacheDir", "()Ljava/io/File;");
+    if (!getCacheDir) { env->DeleteLocalRef(contextClass); return; }
+    jobject cacheDir = env->CallObjectMethod(appctx, getCacheDir);
+    env->DeleteLocalRef(contextClass);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    if (!cacheDir) return;
+    jclass fileClass = env->GetObjectClass(cacheDir);
+    jmethodID getAbsolutePath = env->GetMethodID(fileClass, "getAbsolutePath", "()Ljava/lang/String;");
+    jstring pathString = getAbsolutePath ? (jstring)env->CallObjectMethod(cacheDir, getAbsolutePath) : nullptr;
+    env->DeleteLocalRef(fileClass);
+    env->DeleteLocalRef(cacheDir);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    if (!pathString) return;
+    const char *directory = env->GetStringUTFChars(pathString, nullptr);
+    if (directory) {
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/cinemaflow-mpv-startup.log", directory);
+        FILE *file = fopen(path, "a");
+        if (file) {
+            time_t now = time(nullptr);
+            fprintf(file, "%lld [MPV_JNI] %s\n", (long long)now, step ? step : "unknown");
+            fflush(file);
+            fclose(file);
+        }
+        env->ReleaseStringUTFChars(pathString, directory);
+    }
+    env->DeleteLocalRef(pathString);
+}
+
+"""
+if anchor not in s: raise SystemExit("prepare_environment anchor missing")
+s = s.replace(anchor, helper + anchor, 1)
+s = s.replace('''jni_func(jlong, nativeCreate, jobject thiz, jobject appctx) {
+    auto instance = new MPVInstance();''','''jni_func(jlong, nativeCreate, jobject thiz, jobject appctx) {
+    mpv_startup_trace(env, appctx, "nativeCreate_enter");
+    auto instance = new MPVInstance();
+    mpv_startup_trace(env, appctx, "instance_allocated");''',1)
+s = s.replace('''    instance->appCtx = env->NewGlobalRef(appctx);
+    prepare_environment(env, instance);
+
+    instance->mpv = mpv_create();''','''    instance->appCtx = env->NewGlobalRef(appctx);
+    mpv_startup_trace(env, appctx, "global_refs_created");
+    prepare_environment(env, instance);
+    mpv_startup_trace(env, appctx, "prepare_environment_complete");
+
+    mpv_startup_trace(env, appctx, "mpv_create_begin");
+    instance->mpv = mpv_create();
+    mpv_startup_trace(env, appctx, instance->mpv ? "mpv_create_complete" : "mpv_create_returned_null");''',1)
+s = s.replace('''    mpv_request_log_messages(instance->mpv, "v");
+    return reinterpret_cast<jlong>(instance);''','''    mpv_startup_trace(env, appctx, "request_log_messages_begin");
+    mpv_request_log_messages(instance->mpv, "v");
+    mpv_startup_trace(env, appctx, "nativeCreate_return");
+    return reinterpret_cast<jlong>(instance);''',1)
+s = s.replace('''jni_func(void, nativeInit, jlong instance) {
+    auto mpv_instance''','''jni_func(void, nativeInit, jlong instance) {
+    mpv_startup_trace(env, nullptr, "nativeInit_enter");
+    auto mpv_instance''',1)
+p.write_text(s)
+PY
 mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
 cp -f "$BUILT_LIBMPV" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
 mkdir -p "$LIBMPV_ANDROID/buildscripts/prefix/arm64-v8a"
