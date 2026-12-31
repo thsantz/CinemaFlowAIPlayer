@@ -419,6 +419,9 @@ private fun CinemaPlayer(
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
+    var videoWidth by remember(uri) { mutableIntStateOf(0) }
+    var videoHeight by remember(uri) { mutableIntStateOf(0) }
+    var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(false) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
     var interpolationMenu by remember { mutableStateOf(false) }
@@ -506,20 +509,26 @@ private fun CinemaPlayer(
         player.playWhenReady = resumeWhenReady
         player.prepare()
     }
-    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps) {
-        // SmoothMotion 0.1.0 validates maxFps in the 60..120 range.
-        // Never pass an unsupported target: its setter throws on the main thread.
+    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps, highResolutionProcessingBlocked) {
+        // Above 1080p, keep the decoded frames native: no motion interpolation.
         val engineTargetFps = interpolationTargetFps.coerceIn(60, 120)
         smoothMotion.maxFps = engineTargetFps
-        smoothMotion.enabled = interpolationEnabled && smoothMotion.isSupported
+        val motionAllowed = !highResolutionProcessingBlocked && interpolationEnabled && smoothMotion.isSupported
+        smoothMotion.enabled = motionAllowed
         DiagnosticsLogger.record(
             "INTERPOLATION_SETTING",
-            "enabled=${interpolationEnabled && smoothMotion.isSupported}; mode=MANUAL; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion.isSupported}"
+            "enabled=$motionAllowed; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion.isSupported}"
         )
     }
-    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows) {
-        colorGradeEffect.update(imageSaturation, imageContrast, imageBrightness, imageShadows)
-        DiagnosticsLogger.record("IMAGE_GRADE", "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows")
+    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
+        colorGradeEffect.update(
+            imageSaturation, imageContrast, imageBrightness, imageShadows,
+            bypass = highResolutionProcessingBlocked
+        )
+        DiagnosticsLogger.record(
+            "IMAGE_GRADE",
+            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypassAbove1080p=$highResolutionProcessingBlocked"
+        )
     }
     LaunchedEffect(player) {
         while (true) {
@@ -608,7 +617,24 @@ private fun CinemaPlayer(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            private var lastResolutionSignature = ""
+            private fun updateResolutionPolicy(width: Int, height: Int) {
+                if (width <= 0 || height <= 0) return
+                videoWidth = width
+                videoHeight = height
+                val blocked = width > 1920 || height > 1080
+                highResolutionProcessingBlocked = blocked
+                val signature = "${width}x$height"
+                if (signature != lastResolutionSignature) {
+                    lastResolutionSignature = signature
+                    DiagnosticsLogger.record(
+                        "VIDEO_PROCESSING_POLICY",
+                        "resolution=$signature; threshold=1920x1080; allImageFilters=disabled; interpolation=${if (blocked) "disabled" else "user-controlled"}; nativeDecoderOutput=true"
+                    )
+                }
+            }
             private fun updateStreamInfo() {
+                player.videoFormat?.let { updateResolutionPolicy(it.width, it.height) }
                 val video = player.videoFormat
                 val audio = player.audioFormat
                 val transfer = video?.colorInfo?.colorTransfer
@@ -675,7 +701,10 @@ private fun CinemaPlayer(
                     "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
                 )
             }
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateStreamInfo() }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                updateResolutionPolicy(videoSize.width, videoSize.height)
+                updateStreamInfo()
+            }
             override fun onPlayerError(error: PlaybackException) {
                 DiagnosticsLogger.record("MEDIA3_PLAYER_ERROR", "code=${error.errorCode}; name=${error.errorCodeName}; message=${error.message}\ncause=${error.cause}\n${error.stackTraceToString()}")
                 onError("Não foi possível reproduzir este arquivo: " + error.errorCodeName)
@@ -980,7 +1009,7 @@ private fun CinemaPlayer(
                     Text("INTERPOLAÇÃO DE QUADROS", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = interpolationEnabled, onCheckedChange = { interpolationEnabled = it },
-                            enabled = smoothMotion.isSupported, modifier = Modifier.size(34.dp))
+                            enabled = smoothMotion.isSupported && !highResolutionProcessingBlocked, modifier = Modifier.size(34.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Interpolar movimento", color = Color.White, fontSize = 10.sp)
                             Text(if (smoothMotion.isSupported) smoothMotionStatus.describe() else "GPU sem suporte a OpenGL ES 3.2",
@@ -1000,12 +1029,18 @@ private fun CinemaPlayer(
                             }
                         }
                     }
-                    Text("Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text(
+                        if (highResolutionProcessingBlocked) "Vídeo ${videoWidth}×${videoHeight}: processamento desativado acima de 1080p. Reprodução nativa, sem filtros."
+                        else "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
+                    )
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("Controles neutros por padrão. HDR/Dolby Vision permanece sem correção SDR.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text(
+                        if (highResolutionProcessingBlocked) "Desativados automaticamente para vídeos acima de 1080p."
+                        else "Controles neutros por padrão. HDR/Dolby Vision permanece sem correção SDR.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
+                    )
                     ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f) { imageSaturation = it }
                     ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f) { imageContrast = it }
                     ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f) { imageBrightness = it }
