@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import android.media.MediaMetadataRetriever
 import android.view.View
 import android.view.WindowManager
 import android.view.MotionEvent
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -62,7 +65,6 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
 import io.github.ivorisnoob.smoothmotion.media3.SmoothMotionConfig
-import io.github.ivorisnoob.smoothmotion.media3.describe
 import io.github.ivorisnoob.smoothmotion.ui.bindSmoothMotion
 import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 
@@ -421,8 +423,9 @@ private fun CinemaPlayer(
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     var videoWidth by remember(uri) { mutableIntStateOf(0) }
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
-    var videoResolutionKnown by remember(uri) { mutableStateOf(false) }
-    var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(false) }
+    var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
+    var processingAllowed by remember(uri) { mutableStateOf(false) }
+    var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(true) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
     var interpolationMenu by remember { mutableStateOf(false) }
@@ -476,6 +479,38 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
     }
 
+    // Read dimensions before preparing Media3. High-resolution sources must never
+    // enter the SmoothMotion/GL effect graph; unknown dimensions fail closed.
+    LaunchedEffect(uri, context) {
+        val dimensions = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                width to height
+            } catch (_: Exception) {
+                0 to 0
+            } finally {
+                try { retriever.release() } catch (_: Exception) { }
+            }
+        }
+        val width = dimensions.first
+        val height = dimensions.second
+        val longEdge = maxOf(width, height)
+        val shortEdge = minOf(width, height)
+        val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
+        videoWidth = width
+        videoHeight = height
+        processingAllowed = !above1080p
+        highResolutionProcessingBlocked = above1080p
+        resolutionPreflightComplete = true
+        DiagnosticsLogger.record(
+            "VIDEO_PROCESSING_PREFLIGHT",
+            "resolution=${width}x${height}; result=${if (above1080p) "native_only_no_effect_graph" else "optional_processing_allowed"}; reason=${if (width <= 0 || height <= 0) "resolution_unknown_fail_closed" else if (above1080p) "above_1080p" else "at_or_below_1080p"}"
+        )
+    }
+
     val player = remember(uri, trackSelector) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
@@ -490,17 +525,19 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Install the frame pipeline before the first prepare. The image grade is
-    // neutral by default and runs before SmoothMotion in the same effect graph.
-    val smoothMotion = remember(player) {
-        SmoothMotion.install(
-            player, context,
-            SmoothMotionConfig(enabled = false, maxFps = 90),
-            otherEffects = listOf(colorGradeEffect)
-        )
+    // Only <=1080p sources with known dimensions get a GPU/effect pipeline.
+    // 1440p/4K/unknown sources use Media3's native decoder surface directly.
+    val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed) {
+        if (resolutionPreflightComplete && processingAllowed) {
+            SmoothMotion.install(
+                player, context,
+                SmoothMotionConfig(enabled = false, maxFps = 90),
+                otherEffects = listOf(colorGradeEffect)
+            )
+        } else null
     }
-    val smoothMotionStatus by smoothMotion.status.collectAsState()
-    LaunchedEffect(player) {
+    LaunchedEffect(player, resolutionPreflightComplete) {
+        if (!resolutionPreflightComplete) return@LaunchedEffect
         val mediaItem = MediaItem.Builder().setUri(uri).apply {
             if (mediaMimeType != null) setMimeType(mediaMimeType)
         }.build()
@@ -511,24 +548,25 @@ private fun CinemaPlayer(
         player.prepare()
     }
     LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps, highResolutionProcessingBlocked) {
-        // Above 1080p, keep the decoded frames native: no motion interpolation.
         val engineTargetFps = interpolationTargetFps.coerceIn(60, 120)
-        smoothMotion.maxFps = engineTargetFps
-        val motionAllowed = videoResolutionKnown && !highResolutionProcessingBlocked && interpolationEnabled && smoothMotion.isSupported
-        smoothMotion.enabled = motionAllowed
+        val motionAllowed = !highResolutionProcessingBlocked && interpolationEnabled && smoothMotion?.isSupported == true
+        smoothMotion?.let {
+            it.maxFps = engineTargetFps
+            it.enabled = motionAllowed
+        }
         DiagnosticsLogger.record(
             "INTERPOLATION_SETTING",
-            "enabled=$motionAllowed; resolutionKnown=$videoResolutionKnown; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion.isSupported}"
+            "enabled=$motionAllowed; processingAllowed=$processingAllowed; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
         )
     }
     LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
         colorGradeEffect.update(
             imageSaturation, imageContrast, imageBrightness, imageShadows,
-            bypass = highResolutionProcessingBlocked
+            bypass = !processingAllowed || highResolutionProcessingBlocked
         )
         DiagnosticsLogger.record(
             "IMAGE_GRADE",
-            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypassAbove1080p=$highResolutionProcessingBlocked"
+            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypassAbove1080p=${!processingAllowed || highResolutionProcessingBlocked}"
         )
     }
     LaunchedEffect(player) {
@@ -623,9 +661,10 @@ private fun CinemaPlayer(
                 if (width <= 0 || height <= 0) return
                 videoWidth = width
                 videoHeight = height
-                videoResolutionKnown = true
-                val blocked = width > 1920 || height > 1080
-                highResolutionProcessingBlocked = blocked
+                val longEdge = maxOf(width, height)
+                val shortEdge = minOf(width, height)
+                val blocked = longEdge > 1920 || shortEdge > 1080
+                highResolutionProcessingBlocked = blocked || !processingAllowed
                 if (blocked) interpolationEnabled = false
                 val signature = "${width}x$height"
                 if (signature != lastResolutionSignature) {
@@ -747,7 +786,7 @@ private fun CinemaPlayer(
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
             player.removeAnalyticsListener(decoderAnalytics)
-            smoothMotion.release()
+            smoothMotion?.release()
             player.release()
         }
     }
@@ -758,7 +797,7 @@ private fun CinemaPlayer(
                 PlayerView(viewContext).apply {
                     playerViewRef = this
                     this.player = player
-                    bindSmoothMotion(smoothMotion)
+                    smoothMotion?.let { bindSmoothMotion(it) }
                     useController = false
                     resizeMode = aspectMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
@@ -768,7 +807,7 @@ private fun CinemaPlayer(
                 if (view.player !== player) {
                     view.player = player
                 }
-                view.bindSmoothMotion(smoothMotion)
+                if (smoothMotion != null) view.bindSmoothMotion(smoothMotion) else view.unbindSmoothMotion()
                 view.resizeMode = aspectMode
                 view.subtitleView?.apply {
                     val style = subtitleStyle.value
@@ -1012,10 +1051,11 @@ private fun CinemaPlayer(
                     Text("INTERPOLAÇÃO DE QUADROS", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = interpolationEnabled, onCheckedChange = { interpolationEnabled = it },
-                            enabled = smoothMotion.isSupported && videoResolutionKnown && !highResolutionProcessingBlocked, modifier = Modifier.size(34.dp))
+                            enabled = smoothMotion?.isSupported == true && processingAllowed && !highResolutionProcessingBlocked, modifier = Modifier.size(34.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Interpolar movimento", color = Color.White, fontSize = 10.sp)
-                            Text(if (smoothMotion.isSupported) smoothMotionStatus.describe() else "GPU sem suporte a OpenGL ES 3.2",
+                            Text(if (smoothMotion?.isSupported == true) "GPU disponível • processamento opcional"
+                                else "Processamento nativo • sem filtros nesta resolução",
                                 color = Color(0xFF8DA6C2), fontSize = 8.sp)
                         }
                         Box {
@@ -1034,8 +1074,8 @@ private fun CinemaPlayer(
                     }
                     Text(
                         when {
-                            !videoResolutionKnown -> "Identificando a resolução; processamento permanece desligado."
-                            highResolutionProcessingBlocked -> "Vídeo ${videoWidth}×${videoHeight}: processamento desativado acima de 1080p. Reprodução nativa, sem filtros."
+                            !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
+                            !processingAllowed -> if (videoWidth > 0 && videoHeight > 0) "Vídeo ${videoWidth}×${videoHeight}: acima de 1080p. Reprodução nativa, sem filtros." else "Resolução não identificada: filtros desligados por segurança."
                             else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
@@ -1043,11 +1083,11 @@ private fun CinemaPlayer(
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (highResolutionProcessingBlocked) "Desativados automaticamente para vídeos acima de 1080p."
-                        else "Controles neutros por padrão. HDR/Dolby Vision permanece sem correção SDR.",
+                        if (!processingAllowed) "Desativados: o vídeo usa a saída nativa, sem cadeia de efeitos."
+                        else "Controles opcionais para vídeos até 1080p. HDR/Dolby Vision permanece sem correção SDR.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
-                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = !highResolutionProcessingBlocked) { imageSaturation = it }
+                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageSaturation = it }
                     ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = !highResolutionProcessingBlocked) { imageContrast = it }
                     ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = !highResolutionProcessingBlocked) { imageBrightness = it }
                     ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = !highResolutionProcessingBlocked) { imageShadows = it }
@@ -1056,7 +1096,7 @@ private fun CinemaPlayer(
                         imageContrast = 0f
                         imageBrightness = 0f
                         imageShadows = 0f
-                    }, enabled = !highResolutionProcessingBlocked) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
+                    }, enabled = processingAllowed && !highResolutionProcessingBlocked) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
