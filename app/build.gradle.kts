@@ -40,8 +40,8 @@ android {
         applicationId = "br.com.thsantz.cinemaflow"
         minSdk = 29
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.11.2"
+        versionCode = 42
+        versionName = "0.12.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     packaging {
