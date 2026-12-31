@@ -417,20 +417,8 @@ private fun CinemaPlayer(
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
-    var interpolationAutoTarget by remember(uri) { mutableStateOf(true) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(48) }
-    var sourceFrameRate by remember(uri) { mutableFloatStateOf(0f) }
     var interpolationMenu by remember { mutableStateOf(false) }
-    val displayMaxRefresh = remember(context) {
-        (context.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: context.resources.displayMetrics.refreshRate)
-            .toInt().coerceIn(30, 240)
-    }
-    val automaticInterpolationFps = remember(sourceFrameRate, displayMaxRefresh) {
-        val doubled = if (sourceFrameRate > 0f) (sourceFrameRate * 2f).toInt() else 48
-        doubled.coerceIn(30, 90).coerceAtMost(displayMaxRefresh)
-    }
-    val effectiveInterpolationFps = if (interpolationAutoTarget) automaticInterpolationFps else interpolationTargetFps.coerceAtMost(displayMaxRefresh)
-    val interpolationAutoTargetState by rememberUpdatedState(interpolationAutoTarget)
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
@@ -515,10 +503,10 @@ private fun CinemaPlayer(
         player.playWhenReady = resumeWhenReady
         player.prepare()
     }
-    LaunchedEffect(smoothMotion, interpolationEnabled, effectiveInterpolationFps) {
-        smoothMotion.maxFps = effectiveInterpolationFps
+    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps) {
+        smoothMotion.maxFps = interpolationTargetFps
         smoothMotion.enabled = interpolationEnabled
-        DiagnosticsLogger.record("INTERPOLATION_SETTING", "enabled=$interpolationEnabled; mode=${if (interpolationAutoTarget) "AUTO_2X" else "MANUAL"}; sourceFps=$sourceFrameRate; targetFps=$effectiveInterpolationFps; displayMaxHz=$displayMaxRefresh; supported=${smoothMotion.isSupported}")
+        DiagnosticsLogger.record("INTERPOLATION_SETTING", "enabled=$interpolationEnabled; mode=MANUAL; targetFps=$interpolationTargetFps; supported=${smoothMotion.isSupported}")
     }
     LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows) {
         colorGradeEffect.update(imageSaturation, imageContrast, imageBrightness, imageShadows)
@@ -658,14 +646,6 @@ private fun CinemaPlayer(
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 updateStreamInfo()
-                val detectedFps = player.videoFormat?.frameRate ?: 0f
-                if (detectedFps > 0f && detectedFps.isFinite()) {
-                    sourceFrameRate = detectedFps
-                    if (interpolationAutoTargetState) {
-                        interpolationTargetFps = ((detectedFps * 2f).toInt()).coerceIn(30, 90).coerceAtMost(displayMaxRefresh)
-                    }
-                    DiagnosticsLogger.record("INTERPOLATION_SOURCE_RATE", "sourceFps=$detectedFps; autoTarget=${(detectedFps * 2f).toInt().coerceIn(30, 90).coerceAtMost(displayMaxRefresh)}; displayMaxHz=$displayMaxRefresh")
-                }
                 val trackDetails = tracks.groups.joinToString(separator = " || ") { group ->
                     val kind = when (group.type) {
                         C.TRACK_TYPE_VIDEO -> "VIDEO"
@@ -999,19 +979,19 @@ private fun CinemaPlayer(
                         }
                         Box {
                             TextButton(onClick = { interpolationMenu = true }) {
-                                Text(if (interpolationAutoTarget) "AUTO • ${effectiveInterpolationFps} FPS" else "${effectiveInterpolationFps} FPS", color = Color(0xFF63E4F2), fontSize = 9.sp)
+                                Text("$interpolationTargetFps FPS", color = Color(0xFF63E4F2), fontSize = 9.sp)
                             }
                             DropdownMenu(expanded = interpolationMenu, onDismissRequest = { interpolationMenu = false }) {
-                                DropdownMenuItem(text = { Text("Automático • dobro do original") },
-                                    onClick = { interpolationAutoTarget = true; interpolationMenu = false })
                                 listOf(30, 48, 60, 90).forEach { fps ->
-                                    DropdownMenuItem(text = { Text("Manual • até $fps FPS") },
-                                        onClick = { interpolationAutoTarget = false; interpolationTargetFps = fps; interpolationMenu = false })
+                                    DropdownMenuItem(
+                                        text = { Text(if (interpolationTargetFps == fps) "✓ $fps FPS" else "$fps FPS") },
+                                        onClick = { interpolationTargetFps = fps; interpolationMenu = false }
+                                    )
                                 }
                             }
                         }
                     }
-                    Text("${if (sourceFrameRate > 0f) String.format(java.util.Locale.US, "Original: %.3f FPS", sourceFrameRate) else "FPS original: detectando…"} • ${if (interpolationAutoTarget) "Automático em 2x" else "Meta manual"}. Limitado a ${displayMaxRefresh} Hz da tela. Desligada por padrão.",
+                    Text("Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
