@@ -39,6 +39,17 @@ IN_CI=1 ./download.sh
 # Pin the native stack to the upstream mpv-android 2026-09 release set.
 git -C deps/mpv fetch --depth=1 https://github.com/mpv-player/mpv.git "$MPV_COMMIT"
 git -C deps/mpv checkout --detach "$MPV_COMMIT"
+
+# Fail closed if the pinned MPV source has reverted to the removed-menu path.
+MPV_DVDNAV_SOURCE="$MPV_ROOT/buildscripts/deps/mpv/stream/stream_dvdnav.c"
+grep -q 'dvdnav_menu_call(priv->dvdnav, DVD_MENU_Root)' "$MPV_DVDNAV_SOURCE" || {
+  echo "Pinned MPV source does not contain DVD root-menu navigation" >&2
+  exit 1
+}
+if grep -Fq "DVD menu support has been removed" "$MPV_DVDNAV_SOURCE"; then
+  echo "Pinned MPV source still contains the removed DVD-menu implementation" >&2
+  exit 1
+fi
 git -C deps/dav1d fetch --depth=1 origin "$DAV1D_COMMIT"
 git -C deps/dav1d checkout --detach "$DAV1D_COMMIT"
 git -C deps/libass fetch --depth=1 origin "$LIBASS_COMMIT"
@@ -188,6 +199,15 @@ test -f "$PREFIX/lib/libdvdnav.so"
 test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
 test -f "$PREFIX/lib/libavfilter.so"
+
+if strings "$PREFIX/lib/libmpv.so" | grep -Fq "DVD menu support has been removed"; then
+  echo "Built libmpv still contains the disabled DVD-menu path; refusing to package it" >&2
+  exit 1
+fi
+strings "$PREFIX/lib/libmpv.so" | grep -Fq "DVD ISO image detected" || {
+  echo "Built libmpv is missing the expected DVD ISO stream handler" >&2
+  exit 1
+}
 
 readelf -Ws "$PREFIX/lib/libmpv.so" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' || {
   echo "MPV discnav command implementation is not linked into libmpv.so" >&2
