@@ -504,6 +504,7 @@ private fun CinemaPlayer(
         videoHeight = height
         processingAllowed = !above1080p
         highResolutionProcessingBlocked = above1080p
+        if (above1080p) interpolationEnabled = false
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
@@ -1086,7 +1087,7 @@ private fun CinemaPlayer(
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (!processingAllowed) "Desativados: o vídeo usa a saída nativa, sem cadeia de efeitos."
+                        if (!processingAllowed || highResolutionProcessingBlocked) "Desativados: o vídeo usa a saída nativa, sem cadeia de efeitos."
                         else "Controles opcionais para vídeos até 1080p. HDR/Dolby Vision permanece sem correção SDR.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
