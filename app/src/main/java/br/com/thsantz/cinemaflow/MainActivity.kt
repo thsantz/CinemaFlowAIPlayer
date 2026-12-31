@@ -417,7 +417,7 @@ private fun CinemaPlayer(
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
-    var interpolationTargetFps by remember(uri) { mutableIntStateOf(48) }
+    var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
     var interpolationMenu by remember { mutableStateOf(false) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
@@ -504,9 +504,15 @@ private fun CinemaPlayer(
         player.prepare()
     }
     LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps) {
-        smoothMotion.maxFps = interpolationTargetFps
-        smoothMotion.enabled = interpolationEnabled
-        DiagnosticsLogger.record("INTERPOLATION_SETTING", "enabled=$interpolationEnabled; mode=MANUAL; targetFps=$interpolationTargetFps; supported=${smoothMotion.isSupported}")
+        // SmoothMotion 0.1.0 validates maxFps in the 60..120 range.
+        // Never pass an unsupported target: its setter throws on the main thread.
+        val engineTargetFps = interpolationTargetFps.coerceIn(60, 120)
+        smoothMotion.maxFps = engineTargetFps
+        smoothMotion.enabled = interpolationEnabled && smoothMotion.isSupported
+        DiagnosticsLogger.record(
+            "INTERPOLATION_SETTING",
+            "enabled=${interpolationEnabled && smoothMotion.isSupported}; mode=MANUAL; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion.isSupported}"
+        )
     }
     LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows) {
         colorGradeEffect.update(imageSaturation, imageContrast, imageBrightness, imageShadows)
@@ -982,7 +988,7 @@ private fun CinemaPlayer(
                                 Text("$interpolationTargetFps FPS", color = Color(0xFF63E4F2), fontSize = 9.sp)
                             }
                             DropdownMenu(expanded = interpolationMenu, onDismissRequest = { interpolationMenu = false }) {
-                                listOf(30, 48, 60, 90).forEach { fps ->
+                                listOf(60, 90).forEach { fps ->
                                     DropdownMenuItem(
                                         text = { Text(if (interpolationTargetFps == fps) "✓ $fps FPS" else "$fps FPS") },
                                         onClick = { interpolationTargetFps = fps; interpolationMenu = false }
