@@ -10,39 +10,27 @@ plugins {
 
 // DVD-enabled libmpv (mpv + libdvdnav + libdvdread), pinned to PEK-TV's
 // published AAR. Verify the Git blob SHA-1 before allowing it into the build.
-val dvdMpvAar = layout.buildDirectory.file("third-party/libmpv-release.aar")
+val dvdMpvAar = layout.buildDirectory.file("generated/dvd-mpv/libmpv-custom.aar")
 val downloadDvdMpvAar by tasks.registering {
-    // The native CI step creates this AAR and its checksum immediately before Gradle.
-    // Never restore this generated binary from Gradle build cache: the checksum sidecar
-    // is part of the same artifact and must always describe the exact AAR on disk.
-    outputs.cacheIf { false }
-    outputs.files(dvdMpvAar, dvdMpvAar.map { it.asFile.resolveSibling("libmpv-release.aar.sha256") })
+    // The native workflow must create the custom AAR before Gradle starts.
+    // This task deliberately has no declared outputs: it always verifies the
+    // exact file and checksum instead of accepting a stale/up-to-date artifact.
     doLast {
         val target = dvdMpvAar.get().asFile
-        if (!target.exists()) {
-            target.parentFile.mkdirs()
-            val source = URL("https://raw.githubusercontent.com/Pek-Industries/PEK-TV/0e668c18cd4f52910aa232086e7c075a30fb5b4f/android/app/libs/libmpv-release.aar")
-            val connection = source.openConnection().apply {
-                connectTimeout = 30_000
-                readTimeout = 180_000
-            }
-            connection.getInputStream().use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            }
+        val checksum = target.resolveSibling(target.name + ".sha256")
+        check(target.isFile) {
+            "Custom DVD MPV AAR is missing: $target. Refusing the legacy MPV 0.41 fallback."
         }
-        val bytes = target.readBytes()
-        val customSha = target.resolveSibling("libmpv-release.aar.sha256")
-        val algorithm = if (customSha.isFile) "SHA-256" else "SHA-1"
-        val payload = if (algorithm == "SHA-1") {
-            "blob ${bytes.size}\u0000".toByteArray(Charsets.UTF_8) + bytes
-        } else bytes
-        val actual = MessageDigest.getInstance(algorithm).digest(payload)
+        check(checksum.isFile) {
+            "Custom DVD MPV AAR checksum is missing: $checksum"
+        }
+        val actual = MessageDigest.getInstance("SHA-256").digest(target.readBytes())
             .joinToString("") { "%02x".format(it) }
-        val expected = if (customSha.isFile) customSha.readText().trim()
-            else "5f7188cbbe87f0819e5087c8c935315734f8134c"
+        val expected = checksum.readText().trim()
         check(actual == expected) {
-            "DVD libmpv AAR checksum mismatch: expected=$expected actual=$actual"
+            "Custom DVD MPV AAR SHA-256 mismatch: expected=$expected actual=$actual"
         }
+        logger.lifecycle("Verified custom DVD MPV AAR: $actual ($target)")
     }
 }
 
