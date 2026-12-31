@@ -51,7 +51,7 @@ jobs:
           echo "=== Custom AAR checksum ==="
           sha256sum "$AAR"
           echo "Expected: $(cat "$AAR.sha256")"
-          test "$(sha256sum "$AAR" | cut -d\  -f1)" = "$(cat "$AAR.sha256")"
+          test "$(sha256sum "$AAR" | awk '{print $1}')" = "$(cat "$AAR.sha256")"
           unzip -p "$AAR" jni/arm64-v8a/libavfilter.so > "$TMP/aar-libavfilter.so"
           unzip -p "$APK" lib/arm64-v8a/libavfilter.so > "$TMP/apk-libavfilter.so"
           unzip -p "$AAR" jni/arm64-v8a/libmpv.so > "$TMP/aar-libmpv.so"
