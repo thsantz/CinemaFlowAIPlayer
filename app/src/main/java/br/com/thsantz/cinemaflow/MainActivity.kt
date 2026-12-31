@@ -122,10 +122,13 @@ private fun CinemaFlowApp() {
                     val displayName = DvdIsoSupport.displayName(context, uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
                     val mime = context.contentResolver.getType(uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
                     if (DvdIsoSupport.isIso(context, uri)) {
-                        // Keep the SAF URI; LibVLC reads the seekable descriptor in place.
+                        // ISO images go straight to the MPV DVD backend. It stages the
+                        // SAF stream once as a seekable private image for libdvdnav.
+                        // Skipping LibVLC here prevents the previous duplicate 4.6 GB
+                        // staging pass and avoids retrying a backend that already failed.
                         videoUri = uri
                         videoMimeType = "application/x-cinemaflow-dvd-iso"
-                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_DIRECT; name=${displayName.take(80)}; sourceMime=$mime; extraction=false; backend=libvlc-dvdnav")
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_VIRTUAL_DRIVE; name=${displayName.take(80)}; sourceMime=$mime; staging=single; backend=mpv-libdvdnav")
                     } else {
                         val isVob = DvdIsoSupport.isMpegProgramStream(context, uri, displayName, mime)
                         videoMimeType = if (isVob) MimeTypes.VIDEO_PS else null
@@ -353,10 +356,10 @@ private fun DvdPlaybackRouter(
 ) {
     val context = LocalContext.current
     val isIso = mediaMimeType == "application/x-cinemaflow-dvd-iso"
-    // DVD navigation is LibVLC's primary responsibility. MPV remains the
-    // compatibility fallback and advanced-filter backend. Ordinary media stays
-    // outside this router, preserving the established Media3/MKV path.
-    var backend by remember(uri) { mutableStateOf("LIBVLC") }
+    // ISO: use one MPV/libdvdnav virtual-drive path and stage the SAF image once.
+    // VOB: retain LibVLC as the first backend with MPV fallback.
+    // Ordinary media (including the proven MKV path) never enters this router.
+    var backend by remember(uri) { mutableStateOf(if (isIso) "MPV" else "LIBVLC") }
     Box(Modifier.fillMaxSize()) {
         when (backend) {
             "LIBVLC" -> LibVlcCinemaPlayer(uri, isIso, onBack) { message ->
