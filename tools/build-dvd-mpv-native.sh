@@ -282,6 +282,42 @@ static void mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step) {
 """
 if anchor not in s: raise SystemExit("prepare_environment anchor missing")
 s = s.replace(anchor, helper + anchor, 1)
+prepare_old = """static void prepare_environment(JNIEnv *env, MPVInstance* instance) {
+    setlocale(LC_NUMERIC, "C");
+
+    if (env->GetJavaVM(&instance->vm) == JNI_OK && instance->vm)
+        av_jni_set_java_vm(instance->vm, nullptr);
+
+    if (instance->appCtx)
+        av_jni_set_android_app_ctx(instance->appCtx, nullptr);
+
+    init_methods_cache(env);
+}"""
+prepare_new = """static void prepare_environment(JNIEnv *env, MPVInstance* instance) {
+    mpv_startup_trace(env, instance->appCtx, "prepare_environment_enter");
+    setlocale(LC_NUMERIC, "C");
+    mpv_startup_trace(env, instance->appCtx, "locale_set");
+
+    jint vm_result = env->GetJavaVM(&instance->vm);
+    mpv_startup_trace(env, instance->appCtx, vm_result == JNI_OK ? "get_java_vm_ok" : "get_java_vm_failed");
+    if (vm_result == JNI_OK && instance->vm) {
+        mpv_startup_trace(env, instance->appCtx, "av_jni_set_java_vm_begin");
+        av_jni_set_java_vm(instance->vm, nullptr);
+        mpv_startup_trace(env, instance->appCtx, "av_jni_set_java_vm_complete");
+    }
+
+    if (instance->appCtx) {
+        mpv_startup_trace(env, instance->appCtx, "av_jni_set_android_app_ctx_begin");
+        av_jni_set_android_app_ctx(instance->appCtx, nullptr);
+        mpv_startup_trace(env, instance->appCtx, "av_jni_set_android_app_ctx_complete");
+    }
+
+    mpv_startup_trace(env, instance->appCtx, "init_methods_cache_begin");
+    init_methods_cache(env);
+    mpv_startup_trace(env, instance->appCtx, env->ExceptionCheck() ? "init_methods_cache_java_exception" : "init_methods_cache_complete");
+}"""
+if prepare_old not in s: raise SystemExit("prepare_environment body patch point missing")
+s = s.replace(prepare_old, prepare_new, 1)
 s = s.replace('''jni_func(jlong, nativeCreate, jobject thiz, jobject appctx) {
     auto instance = new MPVInstance();''','''jni_func(jlong, nativeCreate, jobject thiz, jobject appctx) {
     mpv_startup_trace(env, appctx, "nativeCreate_enter");
