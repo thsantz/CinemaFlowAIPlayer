@@ -47,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.io.File
+import java.security.MessageDigest
 
 /** DVD-focused libmpv backend. The pinned AAR includes libdvdnav and libdvdread. */
 @Composable
@@ -372,6 +373,16 @@ internal fun MpvDvdCinemaPlayer(
                         if (isoMode) mpv.setOptionString("dvd-device", path)
                         else mpv.setOptionString("demuxer-lavf-format", "mpeg")
                         mpv.init()
+                        val runtimeVersion = runCatching { mpv.getPropertyString("mpv-version") }.getOrNull() ?: "indisponível"
+                        val runtimeConfig = runCatching { mpv.getPropertyString("mpv-configuration") }.getOrNull() ?: "indisponível"
+                        val menuOption = runCatching { mpv.getPropertyString("options/disc-menu") }.getOrNull() ?: "indisponível"
+                        val dvdDeviceOption = runCatching { mpv.getPropertyString("options/dvd-device") }.getOrNull() ?: "indisponível"
+                        val nativeMpv = File(context.applicationInfo.nativeLibraryDir, "libmpv.so")
+                        val nativeMpvSha256 = runCatching { sha256File(nativeMpv) }.getOrElse { "erro:${it.javaClass.simpleName}" }
+                        DiagnosticsLogger.record(
+                            "MPV_RUNTIME_ID",
+                            "version=$runtimeVersion; discMenu=$menuOption; dvdDevice=$dvdDeviceOption; libmpvSha256=$nativeMpvSha256; config=${runtimeConfig.take(1200)}"
+                        )
                         mpv.addObserver(observer)
                         mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                         mpv.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
@@ -384,7 +395,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://menu" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; directFd=true; hwdec=no; nativeDeinterlace=off; optionalFilters=off")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd"); hwdec=no; nativeDeinterlace=off; optionalFilters=off")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
@@ -695,6 +706,20 @@ internal fun MpvDvdCinemaPlayer(
             }
         }
     }
+}
+
+private fun sha256File(file: File): String {
+    require(file.isFile) { "libmpv.so não encontrado" }
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 private data class MpvTrackInfo(val id: Int, val label: String, val selected: Boolean)
