@@ -196,6 +196,15 @@ grep -q "Run-time dependency dvdnav found: YES" "$MPV_LOG" || {
   exit 1
 }
 test -f "$PREFIX/lib/libmpv.so"
+strings "$PREFIX/lib/libmpv.so" | grep -Fq "mpv v0.42.0" || {
+  echo "Installed libmpv is not MPV 0.42.0" >&2
+  strings "$PREFIX/lib/libmpv.so" | grep -E "mpv v0\\.[0-9]+" | head -5 || true
+  exit 1
+}
+if strings "$PREFIX/lib/libmpv.so" | grep -Fq "mpv v0.41.0"; then
+  echo "Installed libmpv is stale MPV 0.41.0" >&2
+  exit 1
+fi
 test -f "$PREFIX/lib/libdvdnav.so"
 test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
@@ -247,11 +256,23 @@ PY
 unzip -q "$WORK/base/libmpv-release.aar" -d "$WORK/aar"
 JNI="$WORK/aar/jni/arm64-v8a"
 test -f "$JNI/libplayer.so" || { echo "Base AAR is missing libplayer.so" >&2; exit 1; }
-find "$JNI" -maxdepth 1 -type f -name '*.so' -delete
+# Remove regular files AND symlinks from the base AAR. Leaving a .so
+# symlink behind can cause cp to follow it and preserve the base AAR payload.
+find "$JNI" -maxdepth 1 -name '*.so' -delete
 for so in "$PREFIX"/lib/*.so; do
-  [ -e "$so" ] || continue
-  cp -L "$so" "$JNI/$(basename "$so")"
+  [ -e "$so" ] || [ -L "$so" ] || continue
+  cp -fL "$so" "$JNI/$(basename "$so")"
 done
+# Validate the actual AAR staging directory, not only the build prefix.
+strings "$JNI/libmpv.so" | grep -Fq "mpv v0.42.0" || {
+  echo "AAR staging contains the wrong libmpv version" >&2
+  strings "$JNI/libmpv.so" | grep -E "mpv v0\\.[0-9]+" | head -5 || true
+  exit 1
+}
+if strings "$JNI/libmpv.so" | grep -Fq "DVD menu support has been removed"; then
+  echo "AAR staging still contains the disabled DVD-menu implementation" >&2
+  exit 1
+fi
 cp "$PLAYER_SO" "$JNI/libplayer.so"
 cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
 
