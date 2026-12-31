@@ -77,6 +77,9 @@ dependencies {
     // LibVLC software-decoding fallback for MPEG-2 Program Stream, VOB and DVD ISO.
     implementation("org.videolan.android:libvlc-all:3.7.8")
     implementation("androidx.media3:media3-effect:1.11.1")
+    // GPU frame interpolation for the Media3 video path (installed disabled by default).
+    implementation("com.github.Ivorisnoob.smoothmotion-android:smoothmotion-media3:0.1.0")
+    implementation("com.github.Ivorisnoob.smoothmotion-android:smoothmotion-ui:0.1.0")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.media3:media3-transformer:1.11.1")
