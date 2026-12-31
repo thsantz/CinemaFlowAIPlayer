@@ -654,6 +654,10 @@ private fun CinemaPlayer(
         }
     }
 
+    DisposableEffect(smoothMotion) {
+        onDispose { smoothMotion?.release() }
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             private var lastResolutionSignature = ""
@@ -786,7 +790,6 @@ private fun CinemaPlayer(
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
             player.removeAnalyticsListener(decoderAnalytics)
-            smoothMotion?.release()
             player.release()
         }
     }
@@ -1075,7 +1078,7 @@ private fun CinemaPlayer(
                     Text(
                         when {
                             !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
-                            !processingAllowed -> if (videoWidth > 0 && videoHeight > 0) "Vídeo ${videoWidth}×${videoHeight}: acima de 1080p. Reprodução nativa, sem filtros." else "Resolução não identificada: filtros desligados por segurança."
+                            !processingAllowed || highResolutionProcessingBlocked -> if (videoWidth > 0 && videoHeight > 0) "Vídeo ${videoWidth}×${videoHeight}: acima de 1080p. Reprodução nativa, sem filtros." else "Resolução não identificada: filtros desligados por segurança."
                             else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
@@ -1088,9 +1091,9 @@ private fun CinemaPlayer(
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
                     ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = !highResolutionProcessingBlocked) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = !highResolutionProcessingBlocked) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = !highResolutionProcessingBlocked) { imageShadows = it }
+                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageContrast = it }
+                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageBrightness = it }
+                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageShadows = it }
                     TextButton(onClick = {
                         imageSaturation = 100f
                         imageContrast = 0f
