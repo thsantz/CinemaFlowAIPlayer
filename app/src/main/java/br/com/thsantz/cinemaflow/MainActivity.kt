@@ -421,6 +421,7 @@ private fun CinemaPlayer(
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
     var videoWidth by remember(uri) { mutableIntStateOf(0) }
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
+    var videoResolutionKnown by remember(uri) { mutableStateOf(false) }
     var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(false) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
@@ -513,11 +514,11 @@ private fun CinemaPlayer(
         // Above 1080p, keep the decoded frames native: no motion interpolation.
         val engineTargetFps = interpolationTargetFps.coerceIn(60, 120)
         smoothMotion.maxFps = engineTargetFps
-        val motionAllowed = !highResolutionProcessingBlocked && interpolationEnabled && smoothMotion.isSupported
+        val motionAllowed = videoResolutionKnown && !highResolutionProcessingBlocked && interpolationEnabled && smoothMotion.isSupported
         smoothMotion.enabled = motionAllowed
         DiagnosticsLogger.record(
             "INTERPOLATION_SETTING",
-            "enabled=$motionAllowed; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion.isSupported}"
+            "enabled=$motionAllowed; resolutionKnown=$videoResolutionKnown; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion.isSupported}"
         )
     }
     LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
@@ -622,8 +623,10 @@ private fun CinemaPlayer(
                 if (width <= 0 || height <= 0) return
                 videoWidth = width
                 videoHeight = height
+                videoResolutionKnown = true
                 val blocked = width > 1920 || height > 1080
                 highResolutionProcessingBlocked = blocked
+                if (blocked) interpolationEnabled = false
                 val signature = "${width}x$height"
                 if (signature != lastResolutionSignature) {
                     lastResolutionSignature = signature
@@ -1009,7 +1012,7 @@ private fun CinemaPlayer(
                     Text("INTERPOLAÇÃO DE QUADROS", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = interpolationEnabled, onCheckedChange = { interpolationEnabled = it },
-                            enabled = smoothMotion.isSupported && !highResolutionProcessingBlocked, modifier = Modifier.size(34.dp))
+                            enabled = smoothMotion.isSupported && videoResolutionKnown && !highResolutionProcessingBlocked, modifier = Modifier.size(34.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Interpolar movimento", color = Color.White, fontSize = 10.sp)
                             Text(if (smoothMotion.isSupported) smoothMotionStatus.describe() else "GPU sem suporte a OpenGL ES 3.2",
@@ -1030,8 +1033,11 @@ private fun CinemaPlayer(
                         }
                     }
                     Text(
-                        if (highResolutionProcessingBlocked) "Vídeo ${videoWidth}×${videoHeight}: processamento desativado acima de 1080p. Reprodução nativa, sem filtros."
-                        else "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la.",
+                        when {
+                            !videoResolutionKnown -> "Identificando a resolução; processamento permanece desligado."
+                            highResolutionProcessingBlocked -> "Vídeo ${videoWidth}×${videoHeight}: processamento desativado acima de 1080p. Reprodução nativa, sem filtros."
+                            else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
+                        },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
                     HorizontalDivider(color = Color(0x334D647E))
