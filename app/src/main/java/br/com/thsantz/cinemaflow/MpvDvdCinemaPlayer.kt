@@ -500,7 +500,7 @@ internal fun MpvDvdCinemaPlayer(
                     runCatching { mpv.destroy() }
                 }
                 engine = null
-                runCatching { fd.close() }
+                runCatching { fd?.close() }
                 if (descriptor === fd) descriptor = null
                 if (isoMode) stagedIsoPath?.let { runCatching { File(it).delete() } }
                 DiagnosticsLogger.record("MPV_DVD_RELEASE", "iso=" + isoMode)
