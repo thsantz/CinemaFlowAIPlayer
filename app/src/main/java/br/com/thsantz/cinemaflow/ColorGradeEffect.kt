@@ -15,22 +15,26 @@ internal class ColorGradeEffect : RgbMatrix {
     @Volatile private var contrastPercent: Float = 0f
     @Volatile private var brightnessPercent: Float = 0f
     @Volatile private var shadowsPercent: Float = 0f
+    @Volatile private var bypassProcessing: Boolean = false
 
     fun update(
         saturationPercent: Float,
         contrastPercent: Float,
         brightnessPercent: Float,
-        shadowsPercent: Float
+        shadowsPercent: Float,
+        bypass: Boolean = false
     ) {
         this.saturationPercent = saturationPercent.coerceIn(0f, 200f)
         this.contrastPercent = contrastPercent.coerceIn(-100f, 100f)
         this.brightnessPercent = brightnessPercent.coerceIn(-100f, 100f)
         this.shadowsPercent = shadowsPercent.coerceIn(-100f, 100f)
+        this.bypassProcessing = bypass
     }
 
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
-        // Never apply an SDR matrix directly to native HDR/Dolby Vision frames.
-        if (useHdr) return IDENTITY_MATRIX
+        // High-resolution playback bypasses every image transform. Native HDR/DV
+        // also remains untouched regardless of the user's SDR controls.
+        if (bypassProcessing || useHdr) return IDENTITY_MATRIX
 
         val saturation = saturationPercent / 100f
         val contrast = (contrastPercent / 100f) * 0.6f
@@ -63,10 +67,11 @@ internal class ColorGradeEffect : RgbMatrix {
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean =
-        saturationPercent == 100f &&
+        bypassProcessing ||
+            (saturationPercent == 100f &&
             contrastPercent == 0f &&
             brightnessPercent == 0f &&
-            shadowsPercent == 0f
+            shadowsPercent == 0f)
 
     private companion object {
         val IDENTITY_MATRIX = floatArrayOf(
