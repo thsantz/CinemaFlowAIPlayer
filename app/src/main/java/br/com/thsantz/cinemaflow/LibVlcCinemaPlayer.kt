@@ -553,40 +553,24 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                             val startedAt = android.os.SystemClock.elapsedRealtime()
                             DiagnosticsLogger.record(
                                 "DVD_MENU_REQUEST",
-                                "phase=button_pressed; backend=LibVLC; iso=$isoMode; cachedMenuTitleIndex=$dvdMenuTitleIndex; thread=${Thread.currentThread().name}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}"
+                                "phase=popup_navigation; backend=LibVLC; iso=$isoMode; thread=${Thread.currentThread().name}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}"
                             )
-                            val menuIndex = dvdMenuTitleIndex.takeIf { it >= 0 } ?: 0
-                            if (runCatching { mediaPlayer.getTitles()?.isEmpty() != false }.getOrDefault(true)) {
-                                DiagnosticsLogger.record("DVD_MENU_ABORT", "reason=no_cached_menu_title; noNativeCall=true")
-                                Toast.makeText(context, "O LibVLC não identificou um título de menu neste DVD.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                // Keep this operation deliberately minimal: the old code called
-                                // setTitle(), then getChapters(), then setChapter() in quick succession.
-                                // Some DVD navigation stacks crash in that second native transition.
-                                DiagnosticsLogger.record("DVD_MENU_REQUEST", "phase=before_set_title; titleIndex=$menuIndex; elapsedMs=0")
-                                try {
-                                    mediaPlayer.setTitle(menuIndex)
-                                    DiagnosticsLogger.record(
-                                        "DVD_MENU_REQUEST",
-                                        "phase=set_title_returned; titleIndex=$menuIndex; elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}; currentTitle=${runCatching { mediaPlayer.title }.getOrDefault(-1)}; currentChapter=${runCatching { mediaPlayer.chapter }.getOrDefault(-1)}"
-                                    )
-                                    status = "Solicitação de menu enviada • aguardando DVD"
-                                    mainHandler.postDelayed({
-                                        DiagnosticsLogger.record(
-                                            "DVD_MENU_REQUEST",
-                                            "phase=post_transition_probe; titleIndex=$menuIndex; elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}; currentTitle=${runCatching { mediaPlayer.title }.getOrDefault(-1)}; currentChapter=${runCatching { mediaPlayer.chapter }.getOrDefault(-1)}"
-                                        )
-                                        status = "Menu DVD • LibVLC"
-                                    }, 900L)
-                                } catch (t: Throwable) {
-                                    DiagnosticsLogger.record(
-                                        "DVD_MENU_EXCEPTION",
-                                        "phase=set_title; type=${t.javaClass.name}; message=${t.message}; stack=${t.stackTrace.take(10).joinToString(" <- ")}"
-                                    )
-                                    Toast.makeText(context, "Falha ao solicitar o menu do DVD. Diagnóstico registrado.", Toast.LENGTH_LONG).show()
-                                }
-                            }
+                            // libvlc_navigate_popup = 5. This opens the DVD root/popup
+                            // navigation path; setTitle() only changes the playback title.
+                            navigateDvd(5, "POPUP_ROOT_MENU")
+                            status = "Comando de menu enviado • LibVLC"
+                            mainHandler.postDelayed({
+                                DiagnosticsLogger.record(
+                                    "DVD_MENU_REQUEST",
+                                    "phase=popup_probe; elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}; isPlaying=${runCatching { mediaPlayer.isPlaying }.getOrDefault(false)}; timeMs=${runCatching { mediaPlayer.getTime() }.getOrDefault(-1L)}; title=${runCatching { mediaPlayer.title }.getOrDefault(-1)}"
+                                )
+                            }, 700L)
                         }) { Text("MENU DO DISCO", color = Color(0xFF63E4F2), fontSize = 10.sp) }
+                        TextButton(onClick = { navigateDvd(1, "UP") }) { Text("▲", color = Color.White) }
+                        TextButton(onClick = { navigateDvd(2, "DOWN") }) { Text("▼", color = Color.White) }
+                        TextButton(onClick = { navigateDvd(3, "LEFT") }) { Text("◀", color = Color.White) }
+                        TextButton(onClick = { navigateDvd(4, "RIGHT") }) { Text("▶", color = Color.White) }
+                        TextButton(onClick = { navigateDvd(0, "ACTIVATE") }) { Text("OK", color = Color.White) }
                     }
                 }
             }
