@@ -60,6 +60,11 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
+import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
+import io.github.ivorisnoob.smoothmotion.media3.SmoothMotionConfig
+import io.github.ivorisnoob.smoothmotion.media3.describe
+import io.github.ivorisnoob.smoothmotion.ui.bindSmoothMotion
+import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -411,6 +416,8 @@ private fun CinemaPlayer(
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
+    var interpolationEnabled by remember(uri) { mutableStateOf(false) }
+    var interpolationTargetFps by remember(uri) { mutableIntStateOf(90) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
@@ -473,15 +480,36 @@ private fun CinemaPlayer(
         builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
         builtPlayer.volume = 1f
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
+        builtPlayer
+    }
+    // Install the frame pipeline before the first prepare. The image grade is
+    // neutral by default and runs before SmoothMotion in the same effect graph.
+    val smoothMotion = remember(player) {
+        SmoothMotion.install(
+            player, context,
+            SmoothMotionConfig(enabled = false, maxFps = 90),
+            otherEffects = listOf(colorGradeEffect)
+        )
+    }
+    val smoothMotionStatus by smoothMotion.status.collectAsState()
+    LaunchedEffect(player) {
         val mediaItem = MediaItem.Builder().setUri(uri).apply {
             if (mediaMimeType != null) setMimeType(mediaMimeType)
         }.build()
-        builtPlayer.setMediaItem(mediaItem)
-        DiagnosticsLogger.record("AUDIO_OUTPUT_CONFIG", "volume=${builtPlayer.volume}; audioAttributes=DEFAULT; focus=true; preferredChannels=${if (stereoCompatibility) 2 else 8}")
-        if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
-        builtPlayer.playWhenReady = resumeWhenReady
-        builtPlayer.prepare()
-        builtPlayer
+        player.setMediaItem(mediaItem)
+        DiagnosticsLogger.record("AUDIO_OUTPUT_CONFIG", "volume=${player.volume}; audioAttributes=DEFAULT; focus=true; preferredChannels=${if (stereoCompatibility) 2 else 8}")
+        if (resumePositionMs > 0L) player.seekTo(resumePositionMs)
+        player.playWhenReady = resumeWhenReady
+        player.prepare()
+    }
+    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps) {
+        smoothMotion.maxFps = interpolationTargetFps
+        smoothMotion.enabled = interpolationEnabled
+        DiagnosticsLogger.record("INTERPOLATION_SETTING", "enabled=$interpolationEnabled; maxFps=$interpolationTargetFps; supported=${smoothMotion.isSupported}")
+    }
+    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows) {
+        colorGradeEffect.update(imageSaturation, imageContrast, imageBrightness, imageShadows)
+        DiagnosticsLogger.record("IMAGE_GRADE", "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows")
     }
     LaunchedEffect(player) {
         while (true) {
@@ -677,6 +705,7 @@ private fun CinemaPlayer(
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
             player.removeAnalyticsListener(decoderAnalytics)
+            smoothMotion.release()
             player.release()
         }
     }
@@ -687,6 +716,7 @@ private fun CinemaPlayer(
                 PlayerView(viewContext).apply {
                     playerViewRef = this
                     this.player = player
+                    bindSmoothMotion(smoothMotion)
                     useController = false
                     resizeMode = aspectMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
@@ -696,6 +726,7 @@ private fun CinemaPlayer(
                 if (view.player !== player) {
                     view.player = player
                 }
+                view.bindSmoothMotion(smoothMotion)
                 view.resizeMode = aspectMode
                 view.subtitleView?.apply {
                     val style = subtitleStyle.value
@@ -716,6 +747,7 @@ private fun CinemaPlayer(
                 }
             },
             onRelease = { view ->
+                view.unbindSmoothMotion()
                 view.player = null
                 if (playerViewRef === view) playerViewRef = null
             },
@@ -935,8 +967,43 @@ private fun CinemaPlayer(
                         }
                     }
                     HorizontalDivider(color = Color(0x334D647E))
-                    Text("IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("Processamento de cor desativado para preservar as cores e a faixa dinâmica do arquivo.", color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text("INTERPOLAÇÃO DE QUADROS", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = interpolationEnabled, onCheckedChange = { interpolationEnabled = it },
+                            enabled = smoothMotion.isSupported, modifier = Modifier.size(34.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Interpolar movimento", color = Color.White, fontSize = 10.sp)
+                            Text(if (smoothMotion.isSupported) smoothMotionStatus.describe() else "GPU sem suporte a OpenGL ES 3.2",
+                                color = Color(0xFF8DA6C2), fontSize = 8.sp)
+                        }
+                        Box {
+                            TextButton(onClick = { speedMenu = true }) {
+                                Text("${interpolationTargetFps} FPS", color = Color(0xFF63E4F2), fontSize = 9.sp)
+                            }
+                            DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                                listOf(60, 90).forEach { fps ->
+                                    DropdownMenuItem(text = { Text("Até $fps FPS") },
+                                        onClick = { interpolationTargetFps = fps; speedMenu = false })
+                                }
+                            }
+                        }
+                    }
+                    Text("Desligada por padrão. A taxa real depende da tela, GPU, vídeo e temperatura.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Controles neutros por padrão. HDR/Dolby Vision permanece sem correção SDR.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f) { imageSaturation = it }
+                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f) { imageContrast = it }
+                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f) { imageBrightness = it }
+                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f) { imageShadows = it }
+                    TextButton(onClick = {
+                        imageSaturation = 100f
+                        imageContrast = 0f
+                        imageBrightness = 0f
+                        imageShadows = 0f
+                    }) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
