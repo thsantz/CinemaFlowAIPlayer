@@ -12,7 +12,7 @@ import androidx.media3.effect.RgbMatrix
  */
 @UnstableApi
 internal class ColorGradeEffect : RgbMatrix {
-    @Volatile private var saturationPercent: Float = 105f
+    @Volatile private var saturationPercent: Float = 100f
     @Volatile private var contrastPercent: Float = 0f
     @Volatile private var brightnessPercent: Float = 0f
     @Volatile private var shadowsPercent: Float = 0f
@@ -23,7 +23,7 @@ internal class ColorGradeEffect : RgbMatrix {
         brightnessPercent: Float,
         shadowsPercent: Float
     ) {
-        this.saturationPercent = (saturationPercent.coerceIn(0f, 200f) * 1.05f).coerceIn(0f, 210f)
+        this.saturationPercent = saturationPercent.coerceIn(0f, 200f)
         this.contrastPercent = contrastPercent.coerceIn(-100f, 100f)
         this.brightnessPercent = brightnessPercent.coerceIn(-100f, 100f)
         this.shadowsPercent = shadowsPercent.coerceIn(-100f, 100f)
