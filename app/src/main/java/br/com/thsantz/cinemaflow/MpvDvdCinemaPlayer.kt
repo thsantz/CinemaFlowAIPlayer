@@ -185,43 +185,94 @@ internal fun MpvDvdCinemaPlayer(
             opened = withContext(Dispatchers.IO) { context.contentResolver.openFileDescriptor(uri, "r") }
             if (opened != null && isoMode) {
                 val staged = withContext(Dispatchers.IO) {
-                    val sourceSize = opened!!.statSize
-                    check(sourceSize > 0L) { "Tamanho da ISO inválido." }
-                    check(context.cacheDir.usableSpace >= sourceSize + 128L * 1024L * 1024L) { "Não há espaço para preparar a ISO no cache." }
+                    // SAF providers may return a pipe instead of a seekable descriptor
+                    // (statSize=-1; dup()+lseek() then fails). DVD navigation requires
+                    // random access, so stage the URI as a regular private file.
+                    val reportedSize = runCatching {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0).takeIf { it > 0L }
+                            else null
+                        }
+                    }.getOrNull()
+                    val reserveBytes = 128L * 1024L * 1024L
+                    val initialFree = context.cacheDir.usableSpace
+                    check(initialFree > reserveBytes) { "Espaço insuficiente para preparar a ISO no cache." }
+                    if (reportedSize != null) {
+                        check(initialFree >= reportedSize + reserveBytes) {
+                            "Não há espaço para preparar a ISO no cache: necessário=" + reportedSize + "; livre=" + initialFree
+                        }
+                    }
                     val dir = File(context.cacheDir, "dvd-iso").apply { mkdirs() }
-                    val name = "dvd-image-" + Integer.toHexString(uri.toString().hashCode()) + ".iso"
+                    val uriDigest = MessageDigest.getInstance("SHA-256")
+                        .digest(uri.toString().toByteArray(Charsets.UTF_8))
+                        .take(12)
+                        .joinToString("") { "%02x".format(it) }
+                    val name = "dvd-image-" + uriDigest + ".iso"
                     val target = File(dir, name)
-                    if (!target.isFile || target.length() != sourceSize) {
-                        target.delete()
-                        val partial = File(dir, name + ".part")
-                        partial.delete()
-                        val duplicate = ParcelFileDescriptor.dup(opened!!.fileDescriptor)
-                        android.system.Os.lseek(duplicate.fileDescriptor, 0L, android.system.OsConstants.SEEK_SET)
-                        try {
-                            ParcelFileDescriptor.AutoCloseInputStream(duplicate).use { input ->
-                                partial.outputStream().buffered(1024 * 1024).use { output ->
-                                    val buffer = ByteArray(1024 * 1024)
-                                    var copied = 0L
-                                    var reported = 0L
-                                    while (true) {
-                                        val count = input.read(buffer)
-                                        if (count < 0) break
-                                        output.write(buffer, 0, count)
-                                        copied += count
-                                        if (copied - reported >= 256L * 1024L * 1024L) {
-                                            reported = copied
-                                            DiagnosticsLogger.record("MPV_DVD_ISO_STAGE_PROGRESS", "copiedBytes=" + copied + "; totalBytes=" + sourceSize)
+                    val partial = File(dir, name + ".part")
+                    partial.delete()
+                    try {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("O Android não conseguiu abrir o conteúdo da ISO.")
+                        input.buffered(1024 * 1024).use { source ->
+                            partial.outputStream().buffered(1024 * 1024).use { output ->
+                                val buffer = ByteArray(1024 * 1024)
+                                var copied = 0L
+                                var reported = 0L
+                                var lastSpaceCheck = 0L
+                                while (true) {
+                                    val count = source.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                    copied += count
+                                    if (copied - reported >= 256L * 1024L * 1024L) {
+                                        reported = copied
+                                        DiagnosticsLogger.record(
+                                            "MPV_DVD_ISO_STAGE_PROGRESS",
+                                            "copiedBytes=" + copied + "; totalBytes=" + (reportedSize ?: -1L) + "; source=contentResolver.openInputStream"
+                                        )
+                                    }
+                                    if (copied - lastSpaceCheck >= 64L * 1024L * 1024L) {
+                                        lastSpaceCheck = copied
+                                        check(context.cacheDir.usableSpace > 64L * 1024L * 1024L) {
+                                            "Espaço do cache insuficiente durante a cópia da ISO."
                                         }
                                     }
-                                    output.flush()
-                                    check(copied == sourceSize) { "Cópia ISO incompleta: " + copied + "/" + sourceSize }
                                 }
+                                output.flush()
+                                check(copied > 0L) { "A ISO está vazia." }
+                                if (reportedSize != null) {
+                                    check(copied == reportedSize) {
+                                        "Cópia ISO incompleta: " + copied + "/" + reportedSize + " bytes."
+                                    }
+                                }
+                                DiagnosticsLogger.record(
+                                    "MPV_DVD_ISO_COPY_COMPLETE",
+                                    "copiedBytes=" + copied + "; providerSize=" + (reportedSize ?: -1L) + "; source=contentResolver.openInputStream"
+                                )
                             }
-                        } catch (t: Throwable) { partial.delete(); throw t }
+                        }
+                        if (target.exists()) {
+                            check(target.delete()) { "Não foi possível substituir a ISO temporária anterior." }
+                        }
                         check(partial.renameTo(target)) { "Falha ao finalizar cópia ISO." }
+                    } catch (t: Throwable) {
+                        partial.delete()
+                        throw t
                     }
-                    check(target.canRead() && target.length() == sourceSize) { "ISO temporária ilegível ou incompleta." }
-                    DiagnosticsLogger.record("MPV_DVD_ISO_STAGED", "path=" + target.absolutePath + "; bytes=" + target.length() + "; extraction=false")
+                    check(target.isFile && target.canRead() && target.length() > 0L) {
+                        "ISO temporária ilegível ou incompleta."
+                    }
+                    DiagnosticsLogger.record(
+                        "MPV_DVD_ISO_STAGED",
+                        "path=" + target.absolutePath + "; bytes=" + target.length() + "; randomAccess=true; source=contentResolver.openInputStream"
+                    )
                     target
                 }
                 stagedIsoPath = staged.absolutePath
