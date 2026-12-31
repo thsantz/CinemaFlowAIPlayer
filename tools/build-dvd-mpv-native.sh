@@ -187,21 +187,26 @@ write_meson_builder "dvdnav"
 
 ./buildall.sh --arch arm64 mpv
 
-# buildall.sh installs into prefix/<arch>/usr/local; validate and package that exact tree.
+# Use the exact Meson output as the source of truth. The install prefix can
+# contain stale versioned symlinks from dependency staging; never package a
+# similarly named library without proving it is byte-identical to this build.
 PREFIX="$MPV_ROOT/buildscripts/prefix/arm64/usr/local"
+MPV_BUILD="$MPV_ROOT/buildscripts/deps/mpv/_build_arm64"
+BUILT_LIBMPV="$MPV_BUILD/libmpv.so"
 FFMPEG_CONFIG="$MPV_ROOT/buildscripts/deps/ffmpeg/_build_arm64/config_components.h"
-MPV_LOG="$MPV_ROOT/buildscripts/deps/mpv/_build_arm64/meson-logs/meson-log.txt"
+MPV_LOG="$MPV_BUILD/meson-logs/meson-log.txt"
+test -s "$BUILT_LIBMPV" || { echo "Fresh Meson libmpv output is missing" >&2; exit 1; }
 grep -q "Run-time dependency dvdnav found: YES" "$MPV_LOG" || {
   echo "MPV was built without libdvdnav" >&2
   exit 1
 }
 test -f "$PREFIX/lib/libmpv.so"
-strings "$PREFIX/lib/libmpv.so" | grep -Fq "mpv v0.42.0" || {
+strings "$BUILT_LIBMPV" | grep -Fq "mpv v0.42.0" || {
   echo "Installed libmpv is not MPV 0.42.0" >&2
-  strings "$PREFIX/lib/libmpv.so" | grep -E "mpv v0\\.[0-9]+" | head -5 || true
+  strings "$BUILT_LIBMPV" | grep -E "mpv v0\\.[0-9]+" | head -5 || true
   exit 1
 }
-if strings "$PREFIX/lib/libmpv.so" | grep -Fq "mpv v0.41.0"; then
+if strings "$BUILT_LIBMPV" | grep -Fq "mpv v0.41.0"; then
   echo "Installed libmpv is stale MPV 0.41.0" >&2
   exit 1
 fi
@@ -210,16 +215,16 @@ test -f "$PREFIX/lib/libdvdread.so"
 test -f "$PREFIX/lib/libdvdcss.so"
 test -f "$PREFIX/lib/libavfilter.so"
 
-if strings "$PREFIX/lib/libmpv.so" | grep -Fq "DVD menu support has been removed"; then
+if strings "$BUILT_LIBMPV" | grep -Fq "DVD menu support has been removed"; then
   echo "Built libmpv still contains the disabled DVD-menu path; refusing to package it" >&2
   exit 1
 fi
-strings "$PREFIX/lib/libmpv.so" | grep -Fq "DVD ISO image detected" || {
+strings "$BUILT_LIBMPV" | grep -Fq "DVD ISO image detected" || {
   echo "Built libmpv is missing the expected DVD ISO stream handler" >&2
   exit 1
 }
 
-readelf -Ws "$PREFIX/lib/libmpv.so" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' || {
+readelf -Ws "$BUILT_LIBMPV" | grep -Eq '[[:space:]]cmd_discnav([[:space:]]|$)' || {
   echo "MPV discnav command implementation is not linked into libmpv.so" >&2
   exit 1
 }
@@ -230,7 +235,7 @@ LIBMPV_ANDROID="$WORK/libmpv-android"
 git clone --filter=blob:none https://github.com/jarnedemeulemeester/libmpv-android.git "$LIBMPV_ANDROID"
 git -C "$LIBMPV_ANDROID" checkout --detach "$LIBMPV_ANDROID_COMMIT"
 mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
-cp -L "$PREFIX/lib/libmpv.so" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
+cp -f "$BUILT_LIBMPV" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
 mkdir -p "$LIBMPV_ANDROID/buildscripts/prefix/arm64-v8a"
 cp -a "$PREFIX/." "$LIBMPV_ANDROID/buildscripts/prefix/arm64-v8a/"
 NDK="$MPV_ROOT/buildscripts/sdk/android-ndk-r30"
@@ -256,21 +261,28 @@ PY
 unzip -q "$WORK/base/libmpv-release.aar" -d "$WORK/aar"
 JNI="$WORK/aar/jni/arm64-v8a"
 test -f "$JNI/libplayer.so" || { echo "Base AAR is missing libplayer.so" >&2; exit 1; }
-# Remove regular files AND symlinks from the base AAR. Leaving a .so
-# symlink behind can cause cp to follow it and preserve the base AAR payload.
+# Remove all native payloads from the base AAR and copy dependencies from
+# the staged prefix, but copy libmpv directly from the fresh Meson build.
 find "$JNI" -maxdepth 1 -name '*.so' -delete
 for so in "$PREFIX"/lib/*.so; do
   [ -e "$so" ] || [ -L "$so" ] || continue
+  [ "$(basename "$so")" = "libmpv.so" ] && continue
   cp -fL "$so" "$JNI/$(basename "$so")"
 done
+cp -f "$BUILT_LIBMPV" "$JNI/libmpv.so"
+cmp -s "$BUILT_LIBMPV" "$JNI/libmpv.so" || {
+  echo "AAR libmpv is not byte-identical to the fresh Meson output" >&2
+  exit 1
+}
 # Validate the actual AAR staging directory, not only the build prefix.
 strings "$JNI/libmpv.so" | grep -Fq "mpv v0.42.0" || {
   echo "AAR staging contains the wrong libmpv version" >&2
   strings "$JNI/libmpv.so" | grep -E "mpv v0\\.[0-9]+" | head -5 || true
   exit 1
 }
-if strings "$JNI/libmpv.so" | grep -Fq "DVD menu support has been removed"; then
-  echo "AAR staging still contains the disabled DVD-menu implementation" >&2
+if strings "$JNI/libmpv.so" | grep -Fq "DVD menu support has been removed" ||
+   strings "$JNI/libmpv.so" | grep -Fq "mpv v0.41.0"; then
+  echo "AAR staging still contains a stale or disabled DVD-menu implementation" >&2
   exit 1
 fi
 cp "$PLAYER_SO" "$JNI/libplayer.so"
