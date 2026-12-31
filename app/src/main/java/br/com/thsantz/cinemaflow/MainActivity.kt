@@ -430,6 +430,7 @@ private fun CinemaPlayer(
         doubled.coerceIn(30, 90).coerceAtMost(displayMaxRefresh)
     }
     val effectiveInterpolationFps = if (interpolationAutoTarget) automaticInterpolationFps else interpolationTargetFps.coerceAtMost(displayMaxRefresh)
+    val interpolationAutoTargetState by rememberUpdatedState(interpolationAutoTarget)
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
@@ -660,7 +661,7 @@ private fun CinemaPlayer(
                 val detectedFps = player.videoFormat?.frameRate ?: 0f
                 if (detectedFps > 0f && detectedFps.isFinite()) {
                     sourceFrameRate = detectedFps
-                    if (interpolationAutoTarget) {
+                    if (interpolationAutoTargetState) {
                         interpolationTargetFps = ((detectedFps * 2f).toInt()).coerceIn(30, 90).coerceAtMost(displayMaxRefresh)
                     }
                     DiagnosticsLogger.record("INTERPOLATION_SOURCE_RATE", "sourceFps=$detectedFps; autoTarget=${(detectedFps * 2f).toInt().coerceIn(30, 90).coerceAtMost(displayMaxRefresh)}; displayMaxHz=$displayMaxRefresh")
