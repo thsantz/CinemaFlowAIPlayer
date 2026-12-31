@@ -452,7 +452,7 @@ private fun CinemaPlayer(
         }
     }
 
-    // Color processing is intentionally bypassed to preserve decoded source values.
+    // Optional SDR grading is neutral by default; native HDR remains untouched.
 
     LaunchedEffect(stereoCompatibility) {
         val params = trackSelector.buildUponParameters()
