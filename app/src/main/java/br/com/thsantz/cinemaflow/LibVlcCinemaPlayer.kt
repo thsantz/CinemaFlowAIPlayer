@@ -544,10 +544,10 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                     Text(formatLibVlcPlaybackTime(durationMs), color = Color(0xFFB7C4D6), fontSize = 11.sp)
                 }
                 if (isoMode) {
-                    Row(
+                    Column(
                         Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         TextButton(onClick = {
                             val startedAt = android.os.SystemClock.elapsedRealtime()
@@ -566,11 +566,17 @@ internal fun LibVlcCinemaPlayer(uri: Uri, isoMode: Boolean = false, onBack: () -
                                 )
                             }, 700L)
                         }) { Text("MENU DO DISCO", color = Color(0xFF63E4F2), fontSize = 10.sp) }
-                        TextButton(onClick = { navigateDvd(1, "UP") }) { Text("▲", color = Color.White) }
-                        TextButton(onClick = { navigateDvd(2, "DOWN") }) { Text("▼", color = Color.White) }
-                        TextButton(onClick = { navigateDvd(3, "LEFT") }) { Text("◀", color = Color.White) }
-                        TextButton(onClick = { navigateDvd(4, "RIGHT") }) { Text("▶", color = Color.White) }
-                        TextButton(onClick = { navigateDvd(0, "ACTIVATE") }) { Text("OK", color = Color.White) }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { navigateDvd(1, "UP") }) { Text("▲", color = Color.White) }
+                            TextButton(onClick = { navigateDvd(2, "DOWN") }) { Text("▼", color = Color.White) }
+                            TextButton(onClick = { navigateDvd(3, "LEFT") }) { Text("◀", color = Color.White) }
+                            TextButton(onClick = { navigateDvd(4, "RIGHT") }) { Text("▶", color = Color.White) }
+                            TextButton(onClick = { navigateDvd(0, "ACTIVATE") }) { Text("OK", color = Color.White) }
+                        }
                     }
                 }
             }
