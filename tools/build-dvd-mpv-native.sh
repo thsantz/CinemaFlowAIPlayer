@@ -11,7 +11,7 @@ LIBPLACEBO_COMMIT="v7.387.0"
 LIBMPV_ANDROID_COMMIT="d36e3ce544d43d109941bccb61ba1b132676baf2"
 BASE_AAR_URL="https://raw.githubusercontent.com/Pek-Industries/PEK-TV/0e668c18cd4f52910aa232086e7c075a30fb5b4f/android/app/libs/libmpv-release.aar"
 BASE_AAR_SHA1="5f7188cbbe87f0819e5087c8c935315734f8134c"
-OUT="$ROOT/app/build/third-party/libmpv-release.aar"
+OUT="$ROOT/app/build/generated/dvd-mpv/libmpv-custom.aar"
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
