@@ -395,7 +395,7 @@ internal fun MpvDvdCinemaPlayer(
                         val input = if (isoMode) "dvd://menu" else directFdInput
                         mpv.command(arrayOf("loadfile", input))
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd"); hwdec=no; nativeDeinterlace=off; optionalFilters=off")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd") + "; hwdec=no; nativeDeinterlace=off; optionalFilters=off")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
