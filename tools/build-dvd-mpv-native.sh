@@ -187,7 +187,8 @@ write_meson_builder "dvdnav"
 
 ./buildall.sh --arch arm64 mpv
 
-PREFIX="$MPV_ROOT/buildscripts/prefix/arm64"
+# buildall.sh installs into prefix/<arch>/usr/local; validate and package that exact tree.
+PREFIX="$MPV_ROOT/buildscripts/prefix/arm64/usr/local"
 FFMPEG_CONFIG="$MPV_ROOT/buildscripts/deps/ffmpeg/_build_arm64/config_components.h"
 MPV_LOG="$MPV_ROOT/buildscripts/deps/mpv/_build_arm64/meson-logs/meson-log.txt"
 grep -q "Run-time dependency dvdnav found: YES" "$MPV_LOG" || {
