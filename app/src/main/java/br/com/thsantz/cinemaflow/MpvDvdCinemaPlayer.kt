@@ -562,6 +562,29 @@ internal fun MpvDvdCinemaPlayer(
                     .background(Color(0xF20A101C))
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
+                if (isoMode) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "left")) }, enabled = loaded, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Default.KeyboardArrowLeft, "DVD: esquerda", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Default.KeyboardArrowUp, "DVD: cima", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "activate")) }, enabled = loaded, modifier = Modifier.size(42.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))) {
+                            Icon(Icons.Default.Check, "DVD: selecionar", tint = Color(0xFF07121C))
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Default.KeyboardArrowDown, "DVD: baixo", tint = Color.White)
+                        }
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "right")) }, enabled = loaded, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Default.KeyboardArrowRight, "DVD: direita", tint = Color.White)
+                        }
+                    }
+                }
                 Column(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -591,9 +614,9 @@ internal fun MpvDvdCinemaPlayer(
                         if (isoMode) {
                             TextButton(
                                 onClick = {
-                                    runCatching { engine?.command(arrayOf("loadfile", "dvd://menu", "replace")) }
-                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=reload-dvd-menu;input=dvd://menu;sent=true") }
-                                        .onFailure { DiagnosticsLogger.record("DVD_MENU_COMMAND_ERROR", it.message ?: "dvd menu reload failed") }
+                                    runCatching { engine?.command(arrayOf("discnav", "menu")) }
+                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=discnav-menu-root;command=discnav menu;sent=true") }
+                                        .onFailure { DiagnosticsLogger.record("DVD_MENU_COMMAND_ERROR", it.message ?: "discnav menu failed") }
                                 },
                                 enabled = loaded,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
@@ -638,6 +661,28 @@ internal fun MpvDvdCinemaPlayer(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    }
+                }
+                if (isoMode) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            runCatching { engine?.command(arrayOf("add", "chapter", "-1")) }
+                                .onSuccess { DiagnosticsLogger.record("DVD_CHAPTER_COMMAND", "action=previous;command=add chapter -1") }
+                                .onFailure { DiagnosticsLogger.record("DVD_CHAPTER_COMMAND_ERROR", it.message ?: "previous chapter failed") }
+                        }, enabled = loaded, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+                            Text("⏮ CAPÍTULO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = {
+                            runCatching { engine?.command(arrayOf("add", "chapter", "1")) }
+                                .onSuccess { DiagnosticsLogger.record("DVD_CHAPTER_COMMAND", "action=next;command=add chapter 1") }
+                                .onFailure { DiagnosticsLogger.record("DVD_CHAPTER_COMMAND_ERROR", it.message ?: "next chapter failed") }
+                        }, enabled = loaded, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+                            Text("CAPÍTULO ⏭", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 Slider(
@@ -745,6 +790,16 @@ internal fun MpvDvdCinemaPlayer(
                     }
                     Spacer(Modifier.weight(1f))
                 }
+            }
+        }
+        if (!controls && loaded) {
+            TextButton(
+                onClick = { controls = true },
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                    .background(Color(0xD908101C), RoundedCornerShape(20.dp)),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text("CONTROLES", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
         if (showVideoInfo) {
