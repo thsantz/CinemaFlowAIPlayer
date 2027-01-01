@@ -764,7 +764,7 @@ internal fun MpvDvdCinemaPlayer(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     }
                 }
-                if (isoMode) {
+                if (isoMode || (engine?.getPropertyInt("chapters") ?: 0) > 1) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
