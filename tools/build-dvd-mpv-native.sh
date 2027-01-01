@@ -432,7 +432,9 @@ s = s.replace("""        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "log
             mpv_MPVLib_eventProperty_Sl && mpv_MPVLib_eventProperty_Sd &&
             mpv_MPVLib_eventProperty_SS && mpv_MPVLib_logMessage_SiS;
         mpv_startup_trace(env, appctx, cache_complete ? "jni_cache_complete" : "jni_cache_incomplete");
-    });\n    return cache_complete;\n""", 1)\nutils.write_text(s)
+    });
+    return cache_complete;
+""", 1)\nutils.write_text(s)
 PY
 mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
 cp -f "$BUILT_LIBMPV" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
