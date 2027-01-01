@@ -371,6 +371,7 @@ header.write_text(h)
 s = utils.read_text()
 s = s.replace("void init_methods_cache(JNIEnv *env) {", """bool init_methods_cache(JNIEnv *env, jobject appctx) {\n    static bool cache_complete = false;
     mpv_startup_trace(env, appctx, "jni_cache_enter");""", 1)
+s = s.replace("std::call_once(init_flag, [env]() {", "std::call_once(init_flag, [env, appctx]() {", 1)
 s = s.replace("""        auto find_and_ref = [&](const char* name) -> jclass {
             jclass localClass = env->FindClass(name);
             auto globalRef = reinterpret_cast<jclass>(env->NewGlobalRef(localClass));
