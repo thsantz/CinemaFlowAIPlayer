@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
+import android.media.MediaMetadataRetriever
 import android.view.View
 import android.view.WindowManager
 import android.view.MotionEvent
@@ -28,8 +30,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -44,12 +50,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import io.github.ivorisnoob.smoothmotion.media3.FrameInterpolationStatus
-import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
-import io.github.ivorisnoob.smoothmotion.media3.SmoothMotionConfig
-import io.github.ivorisnoob.smoothmotion.ui.bindSmoothMotion
-import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -60,6 +63,10 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
+import io.github.ivorisnoob.smoothmotion.media3.SmoothMotion
+import io.github.ivorisnoob.smoothmotion.media3.SmoothMotionConfig
+import io.github.ivorisnoob.smoothmotion.ui.bindSmoothMotion
+import io.github.ivorisnoob.smoothmotion.ui.unbindSmoothMotion
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,14 +75,19 @@ class MainActivity : ComponentActivity() {
         DiagnosticsLogger.record("APP_START", "MainActivity created")
         window.statusBarColor = android.graphics.Color.rgb(8, 13, 22)
         window.navigationBarColor = android.graphics.Color.rgb(8, 13, 22)
-        // Request HDR window color mode only when the physical display advertises HDR10.
+        // Leave color-mode selection to Android/MediaCodec per decoded stream.
+        // Forcing COLOR_MODE_HDR for every file can mis-handle SDR and some MKV
+        // HDR transfer paths; the decoder must signal HDR metadata on its surface.
+        val hdrCaps = HdrDisplayCapabilities.read(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.colorMode = if (HdrDisplayCapabilities.read(this).hdr10Supported) {
-                ActivityInfo.COLOR_MODE_HDR
-            } else {
-                ActivityInfo.COLOR_MODE_DEFAULT
-            }
+            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
         }
+        DiagnosticsLogger.record(
+            "DISPLAY_MODE",
+            "windowColorMode=DEFAULT_AUTO; hdr10=" + hdrCaps.hdr10Supported +
+                "; dolbyVision=" + hdrCaps.dolbyVisionSupported +
+                "; wideColor=" + hdrCaps.wideColorGamut
+        )
         setContent { CinemaFlowApp() }
     }
 
@@ -94,10 +106,10 @@ class MainActivity : ComponentActivity() {
 private fun CinemaFlowApp() {
     val context = LocalContext.current
     var videoUri by remember { mutableStateOf<Uri?>(null) }
+    var videoMimeType by remember { mutableStateOf<String?>(null) }
+    var forceLibVlcFallback by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var motionEnabled by remember { mutableStateOf(true) }
-    var motionTargetFps by remember { mutableIntStateOf(60) }
-    val motionSupported = remember(context) { SmoothMotion.isSupported(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -105,8 +117,32 @@ private fun CinemaFlowApp() {
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            videoUri = uri
             errorMessage = null
+            forceLibVlcFallback = false
+            scope.launch {
+                try {
+                    val displayName = DvdIsoSupport.displayName(context, uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    val mime = context.contentResolver.getType(uri)?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    if (DvdIsoSupport.isIso(context, uri)) {
+                        // ISO images go straight to the MPV DVD backend. It stages the
+                        // SAF stream once as a seekable private image for libdvdnav.
+                        // Skipping LibVLC here prevents the previous duplicate 4.6 GB
+                        // staging pass and avoids retrying a backend that already failed.
+                        videoUri = uri
+                        videoMimeType = "application/x-cinemaflow-dvd-iso"
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=DVD_ISO_VIRTUAL_DRIVE; name=${displayName.take(80)}; sourceMime=$mime; staging=single; backend=mpv-libdvdnav")
+                    } else {
+                        val isVob = DvdIsoSupport.isMpegProgramStream(context, uri, displayName, mime)
+                        videoMimeType = if (isVob) MimeTypes.VIDEO_PS else null
+                        DiagnosticsLogger.record("MEDIA_OPEN", "kind=${if (isVob) "MPEG_PS" else "AUTO"}; name=${displayName.take(80)}; sourceMime=$mime; playbackMime=${videoMimeType ?: "auto"}")
+                        videoUri = uri
+                    }
+                } catch (t: Throwable) {
+                    videoUri = null
+                    videoMimeType = null
+                    errorMessage = "Falha ao abrir DVD ISO: ${t.message ?: t.javaClass.simpleName}"
+                }
+            }
         }
     }
     MaterialTheme(colorScheme = darkColorScheme(
@@ -116,9 +152,8 @@ private fun CinemaFlowApp() {
     )) {
         if (videoUri == null) {
             HomeScreen(
-                onOpen = { picker.launch(arrayOf("video/*")) },
+                onOpen = { picker.launch(arrayOf("*/*")) },
                 errorMessage = errorMessage,
-                motionSupported = motionSupported,
                 onCopyDiagnostics = {
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("CinemaFlow diagnostics", DiagnosticsLogger.report(context)))
@@ -134,16 +169,29 @@ private fun CinemaFlowApp() {
             )
         } else {
             BackHandler { videoUri = null }
-            CinemaPlayer(uri = videoUri!!, motionEnabled = motionEnabled, motionSupported = motionSupported,
-                motionTargetFps = motionTargetFps, onMotionTargetFpsChange = { motionTargetFps = it },
-                onMotionEnabledChange = { motionEnabled = it }, onBack = { videoUri = null },
-                onError = { errorMessage = it; videoUri = null })
+            if (videoMimeType == MimeTypes.VIDEO_PS || videoMimeType == "application/x-cinemaflow-dvd-iso") {
+                DvdPlaybackRouter(uri = videoUri!!, mediaMimeType = videoMimeType,
+                    onBack = { videoUri = null },
+                    onError = { message -> errorMessage = message; videoUri = null })
+            } else {
+                CinemaPlayer(uri = videoUri!!, mediaMimeType = videoMimeType, forceLibVlcFallback = forceLibVlcFallback, onBack = { videoUri = null },
+                    onError = { message ->
+                        if (!forceLibVlcFallback) {
+                            forceLibVlcFallback = true
+                            errorMessage = "Falha no decodificador principal. Tentando mecanismo alternativo…"
+                            DiagnosticsLogger.record("BACKEND_FALLBACK", "Media3 failed; retrying same URI with LibVLC; reason=" + message)
+                        } else {
+                            errorMessage = message
+                            videoUri = null
+                        }
+                    })
+            }
         }
     }
 }
 
 @Composable
-private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupported: Boolean, onCopyDiagnostics: () -> Unit, onShareDiagnostics: () -> Unit) {
+private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, onCopyDiagnostics: () -> Unit, onShareDiagnostics: () -> Unit) {
     val context = LocalContext.current
     val profile = remember { DeviceProfile.read(context) }
     val cyan = Color(0xFF63E4F2)
@@ -203,7 +251,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                             color = Color(0xFFD0D9E8), fontSize = 13.sp, lineHeight = 19.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FeatureChip("HDR", cyan)
-                            FeatureChip("GPU MOTION", violet)
+                            FeatureChip("CODEC FALLBACK", violet)
                             FeatureChip("MEDIA3", amber)
                         }
                         Spacer(Modifier.height(2.dp))
@@ -251,12 +299,11 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    EngineRow("Playback Engine", "Media3 • ExoPlayer • MediaCodec", "ATIVO")
+                    EngineRow("Playback Engine", "Media3 • MediaCodec • fallback LibVLC", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
-                    EngineRow("Motion Engine", "Interpolação real por GPU • até 120 FPS",
-                        if (motionSupported) "COMPATÍVEL" else "INDISPONÍVEL")
+                    EngineRow("Audio Engine", "MediaCodec + FFmpeg • fallback LibVLC", "ATIVO")
                     HorizontalDivider(color = Color(0x223C5878))
-                    EngineRow("HDR Engine", "Leitura HDR da tela e do fluxo • conversor em desenvolvimento", if (HdrDisplayCapabilities.read(context).hdr10Supported) "TELA HDR10" else "TELA SDR")
+                    EngineRow("HDR Engine", "HDR10 • HDR10+ • HLG • Dolby Vision (conforme suporte do aparelho)", if (HdrDisplayCapabilities.read(context).hdr10Supported || HdrDisplayCapabilities.read(context).hdr10PlusSupported || HdrDisplayCapabilities.read(context).hlgSupported || HdrDisplayCapabilities.read(context).dolbyVisionSupported) "HDR DETECTADO" else "SEM HDR ANUNCIADO")
                     HorizontalDivider(color = Color(0x223C5878))
                     EngineRow("Cinema AI", "Restauração e melhoria em tempo real", "EM EVOLUÇÃO")
                 }
@@ -283,7 +330,7 @@ private fun HomeScreen(onOpen: () -> Unit, errorMessage: String?, motionSupporte
                 }
             }
             if (errorMessage != null) {
-                Text(errorMessage, color = Color(0xFFFF8F9A), fontSize = 12.sp)
+                Text(errorMessage, color = if (errorMessage.startsWith("Preparando")) Color(0xFFFFC36B) else Color(0xFFFF8F9A), fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 Text("FEITO PARA VER MAIS. SENTIR CADA CENA.", color = Color(0xFF71839E),
@@ -302,40 +349,97 @@ private fun FeatureChip(label: String, tint: Color) {
     }
 }
 
-@OptIn(UnstableApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun CinemaPlayer(
+private fun DvdPlaybackRouter(
     uri: Uri,
-    motionEnabled: Boolean,
-    motionSupported: Boolean,
-    motionTargetFps: Int,
-    onMotionTargetFpsChange: (Int) -> Unit,
-    onMotionEnabledChange: (Boolean) -> Unit,
+    mediaMimeType: String?,
     onBack: () -> Unit,
     onError: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val isIso = mediaMimeType == "application/x-cinemaflow-dvd-iso"
+    // ISO: use one MPV/libdvdnav virtual-drive path and stage the SAF image once.
+    // VOB: retain LibVLC as the first backend with MPV fallback.
+    // Ordinary media (including the proven MKV path) never enters this router.
+    var backend by remember(uri) { mutableStateOf(if (isIso) "MPV" else "LIBVLC") }
+    Box(Modifier.fillMaxSize()) {
+        when (backend) {
+            "LIBVLC" -> LibVlcCinemaPlayer(uri, isIso, onBack) { message ->
+                DiagnosticsLogger.record(
+                    "DVD_BACKEND_FALLBACK",
+                    "libvlc failed; switching to MPV; iso=$isIso; reason=${message.take(240)}"
+                )
+                backend = "MPV"
+            }
+            "MPV" -> MpvDvdCinemaPlayer(uri, isIso, onBack, onTestLibVlc = {
+                DiagnosticsLogger.record("DVD_BACKEND_RETRY", "user requested LibVLC; iso=$isIso")
+                backend = "LIBVLC"
+            }) { message ->
+                DiagnosticsLogger.record(
+                    "DVD_ALL_BACKENDS_FAILED",
+                    "first=LibVLC; second=MPV; iso=$isIso; reason=${message.take(240)}"
+                )
+                onError("LibVLC e MPV não conseguiram abrir este DVD/VOB. O relatório de diagnóstico foi atualizado.")
+            }
+            else -> CinemaPlayer(
+                uri = uri, mediaMimeType = MimeTypes.VIDEO_PS,
+                forceLibVlcFallback = false, dvdMedia3Backend = true,
+                onBack = onBack,
+                onError = { backend = "MPV" }
+            )
+        }
+    }
+}
+@Composable
+private fun CinemaPlayer(
+    uri: Uri,
+    mediaMimeType: String?,
+    forceLibVlcFallback: Boolean,
+    dvdMedia3Backend: Boolean = false,
+    onBack: () -> Unit,
+    onError: (String) -> Unit
+) {
+    if (!dvdMedia3Backend && (forceLibVlcFallback || mediaMimeType == MimeTypes.VIDEO_PS || mediaMimeType == "application/x-cinemaflow-dvd-iso")) {
+        DvdPlaybackRouter(uri = uri, mediaMimeType = mediaMimeType,
+            onBack = onBack, onError = onError)
+        return
+    }
+    val context = LocalContext.current
     val activity = context as? ComponentActivity
+    val subtitleStyle = rememberSubtitleStyle()
     val trackSelector = remember(context) { DefaultTrackSelector(context) }
     val deviceProfile = remember(context) { DeviceProfile.read(context) }
     val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
-    var exportStatus by remember { mutableStateOf("") }
-    var exportBusy by remember { mutableStateOf(false) }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
+    var liveStatsText by remember(uri) { mutableStateOf("Aguardando bitrate do demuxer…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
-    var stereoCompatibility by remember(uri) { mutableStateOf(false) }
+    var stereoCompatibility by remember(uri) { mutableStateOf(true) }
+    var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
+    var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
+    var videoWidth by remember(uri) { mutableIntStateOf(0) }
+    var videoHeight by remember(uri) { mutableIntStateOf(0) }
+    var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
+    var processingAllowed by remember(uri) { mutableStateOf(false) }
+    var hdrContent by remember(uri) { mutableStateOf(false) }
+    var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(true) }
+    var interpolationEnabled by remember(uri) { mutableStateOf(false) }
+    var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
+    var interpolationMenu by remember { mutableStateOf(false) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
+    val sharpnessEffect = remember(uri) { SharpnessEffect() }
     var speedMenu by remember { mutableStateOf(false) }
-    var fpsMenu by remember { mutableStateOf(false) }
+    var subtitleMenu by remember { mutableStateOf(false) }
+    var aspectMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var settingsVisible by remember { mutableStateOf(false) }
+    var showMediaInfo by remember(uri) { mutableStateOf(false) }
     var currentPosition by remember(uri) { mutableLongStateOf(0L) }
     var totalDuration by remember(uri) { mutableLongStateOf(0L) }
     var scrubPosition by remember(uri) { mutableFloatStateOf(0f) }
@@ -343,6 +447,7 @@ private fun CinemaPlayer(
     var isPlaying by remember(uri) { mutableStateOf(true) }
     var resumePositionMs by remember(uri) { mutableLongStateOf(0L) }
     var resumeWhenReady by remember(uri) { mutableStateOf(true) }
+    var playerViewRef by remember(uri) { mutableStateOf<PlayerView?>(null) }
 
     // Keep the decoder alive across rotation: the Activity declares orientation config changes.
     DisposableEffect(activity) {
@@ -361,14 +466,7 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(imageSaturation, imageContrast, imageBrightness, imageShadows) {
-        colorGradeEffect.update(
-            saturationPercent = imageSaturation,
-            contrastPercent = imageContrast,
-            brightnessPercent = imageBrightness,
-            shadowsPercent = imageShadows
-        )
-    }
+    // Optional SDR grading is neutral by default; native HDR remains untouched.
 
     LaunchedEffect(stereoCompatibility) {
         val params = trackSelector.buildUponParameters()
@@ -378,48 +476,129 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("AUDIO_COMPAT", if (stereoCompatibility) "Stereo compatibility enabled (max 2 channels)" else "Original audio channel selection")
     }
 
-    val playback = remember(uri, trackSelector) {
+    LaunchedEffect(subtitlesDisabled) {
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesDisabled)
+            .build()
+        DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=" + subtitlesDisabled)
+    }
+
+    // Read dimensions before preparing Media3. High-resolution sources must never
+    // enter the SmoothMotion/GL effect graph; unknown dimensions fail closed.
+    LaunchedEffect(uri, context) {
+        val dimensions = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                width to height
+            } catch (_: Exception) {
+                0 to 0
+            } finally {
+                try { retriever.release() } catch (_: Exception) { }
+            }
+        }
+        val width = dimensions.first
+        val height = dimensions.second
+        val longEdge = maxOf(width, height)
+        val shortEdge = minOf(width, height)
+        val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
+        videoWidth = width
+        videoHeight = height
+        // Keep image processing disabled until Media3 confirms SDR color metadata.
+        // Filters are reserved for low-resolution sources (up to 720p).
+        processingAllowed = false
+        highResolutionProcessingBlocked = above1080p
+        if (above1080p) interpolationEnabled = false
+        resolutionPreflightComplete = true
+        DiagnosticsLogger.record(
+            "VIDEO_PROCESSING_PREFLIGHT",
+            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=720p; interpolationBlocked=$above1080p"
+        )
+    }
+
+    val player = remember(uri, trackSelector) {
         val renderersFactory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
-        val builtPlayer = ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector).build()
-        val motion = SmoothMotion.install(
-            builtPlayer, context,
-            SmoothMotionConfig(enabled = motionEnabled && motionSupported, maxFps = motionTargetFps),
-            otherEffects = listOf(colorGradeEffect)
-        )
-        builtPlayer.setMediaItem(MediaItem.fromUri(uri))
-        if (resumePositionMs > 0L) builtPlayer.seekTo(resumePositionMs)
-        builtPlayer.playWhenReady = resumeWhenReady
-        builtPlayer.prepare()
-        builtPlayer to motion
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val builtPlayer = ExoPlayer.Builder(context)
+            .setRenderersFactory(renderersFactory)
+            .setTrackSelector(trackSelector)
+            .build()
+        builtPlayer.setHandleAudioBecomingNoisy(true)
+        builtPlayer.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        builtPlayer.volume = 1f
+        DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
+        builtPlayer
     }
-    val player = playback.first
-    val smoothMotion = playback.second
-    val sdrOutputPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { outputUri ->
-        if (outputUri != null) {
-            player.pause()
-            exportBusy = true
-            HdrSdrExport.start(context, uri, outputUri,
-                onStatus = { exportStatus = it },
-                onFinished = { success, message ->
-                    exportBusy = false
-                    exportStatus = message
-                    DiagnosticsLogger.record("HDR_SDR_EXPORT_FINISHED", "success=$success; message=$message")
-                })
-        } else {
-            exportStatus = "Exportação cancelada."
+    // Image effects stay bypassed until confirmed SDR metadata and a source up to 720p are available.
+    val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
+        if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
+            SmoothMotion.install(
+                player, context,
+                SmoothMotionConfig(enabled = false, maxFps = 90),
+                otherEffects = listOf(colorGradeEffect, sharpnessEffect)
+            )
+        } else null
+    }
+    LaunchedEffect(player, resolutionPreflightComplete) {
+        if (!resolutionPreflightComplete) return@LaunchedEffect
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (mediaMimeType != null) setMimeType(mediaMimeType)
+        }.build()
+        player.setMediaItem(mediaItem)
+        DiagnosticsLogger.record("AUDIO_OUTPUT_CONFIG", "volume=${player.volume}; audioAttributes=DEFAULT; focus=true; preferredChannels=${if (stereoCompatibility) 2 else 8}")
+        if (resumePositionMs > 0L) player.seekTo(resumePositionMs)
+        player.playWhenReady = resumeWhenReady
+        player.prepare()
+    }
+    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps, highResolutionProcessingBlocked, hdrContent) {
+        val engineTargetFps = interpolationTargetFps.coerceIn(60, 120)
+        val motionAllowed = !highResolutionProcessingBlocked && !hdrContent && interpolationEnabled && smoothMotion?.isSupported == true
+        smoothMotion?.let {
+            it.maxFps = engineTargetFps
+            it.enabled = motionAllowed
+        }
+        DiagnosticsLogger.record(
+            "INTERPOLATION_SETTING",
+            "enabled=$motionAllowed; processingAllowed=$processingAllowed; hdrContent=$hdrContent; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
+        )
+    }
+    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, processingAllowed, highResolutionProcessingBlocked) {
+        colorGradeEffect.update(
+            imageSaturation, imageContrast, imageBrightness, imageShadows,
+            bypass = !processingAllowed || highResolutionProcessingBlocked
+        )
+        DiagnosticsLogger.record(
+            "IMAGE_GRADE",
+            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypass=${!processingAllowed || highResolutionProcessingBlocked}; blockedAbove1080p=$highResolutionProcessingBlocked"
+        )
+    }
+    LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed, highResolutionProcessingBlocked) {
+        sharpnessEffect.amount = if (processingAllowed && !highResolutionProcessingBlocked) imageSharpness / 100f else 0f
+        DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && !highResolutionProcessingBlocked && imageSharpness > 0f}; resolutionBlocked=$highResolutionProcessingBlocked; hdrBypass=insideEffect")
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            val video = player.videoFormat
+            val audio = player.audioFormat
+            fun kbps(value: Int?): String = if (value == null || value <= 0) "n/d" else "${value / 1000} kb/s"
+            liveStatsText = buildString {
+                append("Vídeo: ${kbps(video?.averageBitrate)}")
+                append(" • Áudio: ${kbps(audio?.averageBitrate)}")
+                append(" • FPS fonte: ${video?.frameRate?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "%.3f", it) } ?: "n/d"}")
+                append(" • Posição: ${formatPlaybackTime(player.currentPosition)}")
+                appendLine()
+                append("Bitrate = valor reportado pelo formato/demuxer; não é medição instantânea de rede.")
+            }
+            delay(1_000)
         }
     }
-    val motionStatus by smoothMotion.status.collectAsState()
-
-    LaunchedEffect(motionStatus) {
-        DiagnosticsLogger.record("MOTION_STATUS", motionStatusLabel(motionStatus))
-    }
-
     LaunchedEffect(player) {
         while (true) {
             delay(10_000)
-            DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}; motion=${motionStatusLabel(motionStatus)}")
+            DiagnosticsLogger.record("PLAYBACK_HEARTBEAT", "positionMs=${player.currentPosition}; state=${player.playbackState}; playing=${player.isPlaying}; speed=${player.playbackParameters.speed}")
         }
     }
     // Audio formats may arrive after the initial tracks callback; log changes as the decoder settles.
@@ -447,43 +626,6 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(motionEnabled, motionSupported) {
-        smoothMotion.enabled = motionEnabled && motionSupported
-        DiagnosticsLogger.record("MOTION_SETTING", "enabled=" + (motionEnabled && motionSupported) + "; supported=" + motionSupported)
-    }
-
-    LaunchedEffect(motionTargetFps) {
-        smoothMotion.maxFps = motionTargetFps
-        DiagnosticsLogger.record("MOTION_TARGET", "maxFps=" + motionTargetFps)
-    }
-
-    LaunchedEffect(player, smoothMotion) {
-        DiagnosticsLogger.record("MOTION_DIAGNOSIS", SmoothMotion.diagnose(context))
-        while (true) {
-            val c = smoothMotion.control
-            val counters = "status=" + motionStatusLabel(smoothMotion.status.value) +
-                "; supported=" + smoothMotion.isSupported + "; active=" + c.active +
-                "; engine=" + c.engine + "; sourceFps=" + c.sourceFps +
-                "; outputFps=" + c.outputFps + "; targetFps=" + c.targetFps +
-                "; synthesized=" + c.synthesized + "; emitted=" + c.emitted +
-                "; pairs=" + c.pairs + "; unmatched=" + c.unmatchedPercent +
-                "; cuts=" + c.sampledCuts + "; shaderUnsupported=" + c.unsupported +
-                "; isHdr=" + androidx.media3.common.ColorInfo.isTransferHdr(player.videoFormat?.colorInfo) +
-                "; videoMime=" + (player.videoFormat?.sampleMimeType ?: "?") +
-                "; videoCodecs=" + (player.videoFormat?.codecs ?: "?") +
-                "; videoSize=" + player.videoFormat?.width + "x" + player.videoFormat?.height +
-                "; declaredFps=" + player.videoFormat?.frameRate +
-                "; speed=" + player.playbackParameters.speed +
-                "; playbackState=" + player.playbackState +
-                "; isPlaying=" + player.isPlaying +
-                "; live=" + player.isCurrentMediaItemLive +
-                "; powerSave=" + (context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode) +
-                "; thermal=" + (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus else "n/a") +
-                "; displayHz=" + context.getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate
-            DiagnosticsLogger.record("MOTION_GPU_COUNTERS", counters)
-            delay(5_000)
-        }
-    }
     LaunchedEffect(player) {
         while (true) {
             if (!isScrubbing) {
@@ -496,9 +638,9 @@ private fun CinemaPlayer(
         }
     }
 
-    LaunchedEffect(controlsVisible, settingsVisible, isPlaying, playbackState) {
-        if (controlsVisible && isPlaying) {
-            delay(5000)
+    LaunchedEffect(controlsVisible, settingsVisible, playbackState) {
+        if (controlsVisible) {
+            delay(10_000)
             controlsVisible = false
             settingsVisible = false
         }
@@ -538,20 +680,52 @@ private fun CinemaPlayer(
         }
     }
 
+    DisposableEffect(smoothMotion) {
+        onDispose { smoothMotion?.release() }
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            private var lastResolutionSignature = ""
+            private fun updateResolutionPolicy(width: Int, height: Int) {
+                if (width <= 0 || height <= 0) return
+                videoWidth = width
+                videoHeight = height
+                val longEdge = maxOf(width, height)
+                val shortEdge = minOf(width, height)
+                val blocked = longEdge > 1920 || shortEdge > 1080
+                highResolutionProcessingBlocked = blocked
+                // Actual image-filter permission is decided after HDR metadata below.
+                processingAllowed = false
+                if (blocked) interpolationEnabled = false
+                val signature = "${width}x$height"
+                if (signature != lastResolutionSignature) {
+                    lastResolutionSignature = signature
+                    DiagnosticsLogger.record(
+                        "VIDEO_PROCESSING_POLICY",
+                        "resolution=$signature; imageFilterLimit=720p_SDR_only; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
+                    )
+                }
+            }
             private fun updateStreamInfo() {
+                player.videoFormat?.let { updateResolutionPolicy(it.width, it.height) }
                 val video = player.videoFormat
                 val audio = player.audioFormat
                 val transfer = video?.colorInfo?.colorTransfer
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
-                val isDolbyVisionP8 = codec.startsWith("dvhe.08") || codec.startsWith("dvh1.08")
+                val colorInfo = video?.colorInfo
                 val sourceHdr = when {
-                    isDolbyVisionP8 && transfer == C.COLOR_TRANSFER_ST2084 -> "Dolby Vision P8 • base HDR10/PQ"
-                    transfer == C.COLOR_TRANSFER_ST2084 -> "HDR10/PQ • ST 2084"
-                    transfer == C.COLOR_TRANSFER_HLG -> "HDR HLG"
-                    isDolbyVisionP8 -> "Dolby Vision Profile 8 • BL compatível"
-                    else -> "SDR"
+                    codec.startsWith("dvhe") || codec.startsWith("dvh1") -> {
+                        val profile = Regex("\\.(\\d{2})").find(codec)?.groupValues?.getOrNull(1)
+                        if (profile != null) "Dolby Vision • perfil $profile" else "Dolby Vision"
+                    }
+                    codec.contains("hdr10+") || codec.contains("smpte2094") -> "HDR10+ • metadados dinâmicos"
+                    transfer == C.COLOR_TRANSFER_ST2084 ->
+                        if (colorInfo?.hdrStaticInfo != null) "HDR10/PQ • ST 2084 • metadados estáticos"
+                        else "HDR PQ • ST 2084"
+                    transfer == C.COLOR_TRANSFER_HLG -> "HLG • Hybrid Log-Gamma"
+                    video == null -> "Aguardando identificação do vídeo"
+                    else -> "SDR • sem sinal HDR reconhecido"
                 }
                 val videoText = if (video != null && video.width > 0 && video.height > 0) {
                     val fps = if (video.frameRate > 0f) " • " + String.format(java.util.Locale.US, "%.2f", video.frameRate) + " fps" else ""
@@ -568,6 +742,19 @@ private fun CinemaPlayer(
                     }
                     audioCodec + channels + rate
                 } ?: "Áudio: faixa ainda não selecionada"
+                hdrContent = sourceHdr.contains("HDR", ignoreCase = true) || sourceHdr.contains("Dolby Vision", ignoreCase = true) || sourceHdr.startsWith("HLG")
+                val width = video?.width ?: 0
+                val height = video?.height ?: 0
+                val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+                val sdrMetadataConfirmed = transfer != null &&
+                    transfer != C.COLOR_TRANSFER_ST2084 && transfer != C.COLOR_TRANSFER_HLG &&
+                    !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
+                processingAllowed = lowResolution && !hdrContent && sdrMetadataConfirmed
+                DiagnosticsLogger.record(
+                    "IMAGE_FILTER_POLICY",
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=720p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "low_resolution_SDR"}"
+                )
+                DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
@@ -601,7 +788,10 @@ private fun CinemaPlayer(
                     "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
                 )
             }
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateStreamInfo() }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                updateResolutionPolicy(videoSize.width, videoSize.height)
+                updateStreamInfo()
+            }
             override fun onPlayerError(error: PlaybackException) {
                 DiagnosticsLogger.record("MEDIA3_PLAYER_ERROR", "code=${error.errorCode}; name=${error.errorCodeName}; message=${error.message}\ncause=${error.cause}\n${error.stackTraceToString()}")
                 onError("Não foi possível reproduzir este arquivo: " + error.errorCodeName)
@@ -634,14 +824,13 @@ private fun CinemaPlayer(
         }
         player.addAnalyticsListener(decoderAnalytics)
         player.addListener(listener)
-        DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; motionSupported=$motionSupported; motionEnabled=$motionEnabled; targetFps=$motionTargetFps")
+        DiagnosticsLogger.record("PLAYER_CREATED", "uri=$uri; backend=Media3; audioFallback=FFmpeg; hdr=source-passthrough")
         onDispose {
             DiagnosticsLogger.record("PLAYER_RELEASE", "positionMs=${player.currentPosition}; state=${player.playbackState}; playWhenReady=${player.playWhenReady}")
             resumePositionMs = player.currentPosition
             resumeWhenReady = player.playWhenReady
             player.removeListener(listener)
             player.removeAnalyticsListener(decoderAnalytics)
-            smoothMotion.release()
             player.release()
         }
     }
@@ -650,8 +839,9 @@ private fun CinemaPlayer(
         AndroidView(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
+                    playerViewRef = this
                     this.player = player
-                    bindSmoothMotion(smoothMotion)
+                    smoothMotion?.let { bindSmoothMotion(it) }
                     useController = false
                     resizeMode = aspectMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
@@ -660,13 +850,31 @@ private fun CinemaPlayer(
             update = { view ->
                 if (view.player !== player) {
                     view.player = player
-                    view.bindSmoothMotion(smoothMotion)
                 }
+                if (smoothMotion != null) view.bindSmoothMotion(smoothMotion) else view.unbindSmoothMotion()
                 view.resizeMode = aspectMode
+                view.subtitleView?.apply {
+                    val style = subtitleStyle.value
+                    setStyle(
+                        androidx.media3.ui.CaptionStyleCompat(
+                            style.colorHex.toInt(),
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            android.graphics.Color.BLACK,
+                            android.graphics.Typeface.create(
+                                style.fontFamily,
+                                if (style.bold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+                            )
+                        )
+                    )
+                    setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSize)
+                }
             },
             onRelease = { view ->
                 view.unbindSmoothMotion()
                 view.player = null
+                if (playerViewRef === view) playerViewRef = null
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -675,7 +883,7 @@ private fun CinemaPlayer(
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
                 detectTapGestures {
-                    controlsVisible = !controlsVisible
+                    controlsVisible = true
                     if (!controlsVisible) settingsVisible = false
                 }
             }
@@ -735,10 +943,114 @@ private fun CinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     Text(formatPlaybackTime(totalDuration), color = Color(0xFFB7C4D6), fontSize = 12.sp)
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text("ÁUDIO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    SubtitleStyleButton(subtitleStyle)
+                    Box {
+                        TextButton(onClick = { subtitleMenu = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                            Text("LEGENDAS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = subtitleMenu, onDismissRequest = { subtitleMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Desativar legendas") },
+                                onClick = {
+                                    subtitlesDisabled = true
+                                    trackSelector.parameters = trackSelector.buildUponParameters()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                    subtitleMenu = false
+                                    DiagnosticsLogger.record("SUBTITLE_SETTING", "disabled=true; source=playback_bar")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Selecionar faixa…") },
+                                onClick = {
+                                    subtitlesDisabled = false
+                                    trackSelector.parameters = trackSelector.buildUponParameters()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+                                    subtitleMenu = false
+                                    TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
+                                }
+                            )
+                        }
+                    }
+                    Box {
+                        val aspectLabel = when (aspectMode) {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "TELA: CORTAR"
+                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "TELA: ESTICAR"
+                            else -> "TELA: AJUSTAR"
+                        }
+                        TextButton(onClick = { aspectMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(aspectLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
+                            listOf(
+                                "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                                "Pan & Scan 16:9 • cortar laterais" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            ).forEach { (label, mode) ->
+                                DropdownMenuItem(
+                                    text = { Text(label, color = if (aspectMode == mode) Color(0xFF168C9A) else Color.Unspecified) },
+                                    onClick = { aspectMode = mode; aspectMenu = false }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        showMediaInfo = !showMediaInfo
+                        DiagnosticsLogger.record("MEDIA_INFO_OVERLAY", "visible=$showMediaInfo")
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Text(if (showMediaInfo) "INFO: LIGADA" else "INFO DO VÍDEO",
+                            color = if (showMediaInfo) Color(0xFF63E4F2) else Color.White,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(
+                        onClick = {
+                            capturePlayerViewFrame(context, playerViewRef) { saved ->
+                                Toast.makeText(
+                                    context,
+                                    if (saved) "Frame salvo em Imagens/CinemaFlow" else "Não foi possível capturar este frame",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                DiagnosticsLogger.record("FRAME_CAPTURE", "backend=Media3; saved=$saved")
+                            }
+                        },
+                        enabled = playerViewRef != null,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoCamera, "Capturar frame", tint = Color(0xFF63E4F2))
+                    }
+                }
             }
             Text("Toque na tela para ocultar os controles",
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp),
                 color = Color(0x99FFFFFF), fontSize = 9.sp)
+        }
+
+        if (showMediaInfo) {
+            Column(
+                Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 18.dp, end = 14.dp)
+                    .fillMaxWidth(0.72f).widthIn(max = 520.dp).heightIn(max = 560.dp)
+                    .background(Color(0xE6101722), RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("INFORMAÇÕES DO VÍDEO", color = Color(0xFF63E4F2), fontSize = 10.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
+                }
+                Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
+                    color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
+            }
         }
 
         if (controlsVisible) {
@@ -779,63 +1091,62 @@ private fun CinemaPlayer(
                                 }
                             }
                         }
+                    }
+                    HorizontalDivider(color = Color(0x334D647E))
+                    Text("INTERPOLAÇÃO DE QUADROS", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = interpolationEnabled, onCheckedChange = { interpolationEnabled = it },
+                            enabled = smoothMotion?.isSupported == true && processingAllowed && !highResolutionProcessingBlocked && !hdrContent, modifier = Modifier.size(34.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Interpolar movimento", color = Color.White, fontSize = 10.sp)
+                            Text(if (smoothMotion?.isSupported == true) "GPU disponível • processamento opcional"
+                                else "Processamento nativo • sem filtros nesta resolução",
+                                color = Color(0xFF8DA6C2), fontSize = 8.sp)
+                        }
                         Box {
-                            TextButton(onClick = { fpsMenu = true }) {
-                                Text("MOTION  ${motionTargetFps} FPS", color = Color(0xFF9B8CFF), fontSize = 10.sp)
+                            TextButton(onClick = { interpolationMenu = true }) {
+                                Text("$interpolationTargetFps FPS", color = Color(0xFF63E4F2), fontSize = 9.sp)
                             }
-                            DropdownMenu(expanded = fpsMenu, onDismissRequest = { fpsMenu = false }) {
-                                listOf(60, 90, 120).forEach { fps ->
+                            DropdownMenu(expanded = interpolationMenu, onDismissRequest = { interpolationMenu = false }) {
+                                listOf(60, 90).forEach { fps ->
                                     DropdownMenuItem(
-                                        text = { Text("${fps} FPS") },
-                                        onClick = { resumePositionMs = player.currentPosition; resumeWhenReady = player.playWhenReady; onMotionTargetFpsChange(fps); fpsMenu = false }
+                                        text = { Text(if (interpolationTargetFps == fps) "✓ $fps FPS" else "$fps FPS") },
+                                        onClick = { interpolationTargetFps = fps; interpolationMenu = false }
                                     )
                                 }
                             }
                         }
                     }
+                    Text(
+                        when {
+                            !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
+                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis somente para SDR de baixa resolução (até 720p). Reprodução nativa."
+                            else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
+                        },
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
+                    )
                     HorizontalDivider(color = Color(0x334D647E))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("AJUSTES DE IMAGEM", color = Color(0xFF63E4F2),
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            imageSaturation = 100f
-                            imageContrast = 0f
-                            imageBrightness = 0f
-                            imageShadows = 0f
-                        }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                            Text("RESTAURAR", color = Color(0xFFFFC36B), fontSize = 8.sp)
-                        }
-                    }
-                    ImageAdjustmentSlider("Saturação", imageSaturation, " ${imageSaturation.toInt()}%",
-                        0f..200f) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast),
-                        -100f..100f) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness),
-                        -100f..100f) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras / nível de preto", imageShadows, signedPercent(imageShadows),
-                        -100f..100f) { imageShadows = it }
-                    Text("Ajustes aplicados em tempo real pela GPU. Sombras controla a elevação do nível de preto.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
+                    Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
+                        else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
+                        else if (!processingAllowed) "Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos."
+                        else "Filtros disponíveis somente para SDR de baixa resolução até 720p. HDR/Dolby Vision permanece intocado.",
+                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
+                    )
+                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSaturation = it }
+                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageContrast = it }
+                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageBrightness = it }
+                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageShadows = it }
+                    ImageAdjustmentSlider("Nitidez • Unsharp Mask", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSharpness = it }
+                    TextButton(onClick = {
+                        imageSaturation = 100f
+                        imageContrast = 0f
+                        imageBrightness = 0f
+                        imageShadows = 0f
+                        imageSharpness = 0f
+                    }, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
                     HorizontalDivider(color = Color(0x334D647E))
-                    Text("FORMATO DA TELA", color = Color(0xFF63E4F2),
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf(
-                            "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                            "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-                            "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        ).forEach { (label, mode) ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = aspectMode == mode,
-                                    onClick = { aspectMode = mode },
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Text(label, color = Color.White, fontSize = 10.sp)
-                            }
-                        }
-                    }
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -855,38 +1166,16 @@ private fun CinemaPlayer(
                     Text("Inventário do Android: AAC, MP3, FLAC, Opus, Vorbis, PCM, AC-3, E-AC-3/Atmos, DTS, DTS-HD, TrueHD e outros são verificados. Só aparecem os decodificadores realmente anunciados pelo aparelho; isso não garante todos os perfis ou canais.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp)
                     HorizontalDivider(color = Color(0x334D647E))
-                    Text("CONVERSÃO HDR / DOLBY VISION → SDR", color = Color(0xFFFFC36B),
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                    OutlinedButton(onClick = { sdrOutputPicker.launch("CinemaFlow_SDR.mp4") },
-                        enabled = !exportBusy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (exportBusy) "CONVERTENDO PARA SDR…" else "EXPORTAR CÓPIA EM SDR • MP4", fontSize = 9.sp)
-                    }
-                    if (exportStatus.isNotBlank()) {
-                        Text(exportStatus, color = if (exportBusy) Color(0xFFFFC36B) else Color(0xFF8DA6C2),
-                            fontSize = 8.sp, lineHeight = 11.sp)
-                    }
                     HorizontalDivider(color = Color(0x334D647E))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Selecionar áudio", player, C.TRACK_TYPE_AUDIO).build().show()
-                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                            Text("ÁUDIO", color = Color.White, fontSize = 9.sp)
-                        }
-                        TextButton(onClick = {
-                            TrackSelectionDialogBuilder(context, "Selecionar legendas", player, C.TRACK_TYPE_TEXT).build().show()
-                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                            Text("LEGENDAS", color = Color.White, fontSize = 9.sp)
-                        }
+                        Checkbox(
+                            checked = subtitlesDisabled,
+                            onCheckedChange = { subtitlesDisabled = it },
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Desativar todas as legendas", color = Color.White, fontSize = 10.sp)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("INTERPOLAÇÃO", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = motionEnabled, onCheckedChange = onMotionEnabledChange,
-                            enabled = motionSupported)
-                    }
-                    Text(motionStatusLabel(motionStatus),
-                        color = if (motionStatus is FrameInterpolationStatus.Active) Color(0xFF77D8FF) else Color(0xFFB7C4D6),
-                        fontSize = 9.sp, maxLines = 2)
+                    Text("HDR em modo automático: o player preserva o sinal original quando o decodificador e a tela oferecem suporte.", color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
                     Text(streamInfo, color = Color(0xFF8DA6C2), fontSize = 9.sp, lineHeight = 13.sp)
                 }
             }
@@ -907,6 +1196,7 @@ private fun ImageAdjustmentSlider(
     value: Float,
     valueLabel: String,
     range: ClosedFloatingPointRange<Float>,
+    enabled: Boolean = true,
     onValueChange: (Float) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -920,6 +1210,7 @@ private fun ImageAdjustmentSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
             valueRange = range,
+            enabled = enabled,
             modifier = Modifier.fillMaxWidth().height(25.dp),
             colors = SliderDefaults.colors(
                 thumbColor = Color(0xFF63E4F2),
@@ -930,22 +1221,105 @@ private fun ImageAdjustmentSlider(
     }
 }
 
+
+private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?): String {
+    val tracks = player.currentTracks.groups
+    fun selectedFormat(type: Int): androidx.media3.common.Format? {
+        for (group in tracks) {
+            if (group.type != type) continue
+            for (index in 0 until group.length) {
+                if (group.isTrackSelected(index)) return group.getTrackFormat(index)
+            }
+        }
+        return null
+    }
+    val video = selectedFormat(C.TRACK_TYPE_VIDEO)
+    val audio = selectedFormat(C.TRACK_TYPE_AUDIO)
+    val metadata = player.currentMediaItem?.mediaMetadata
+    val audioTracks = tracks.filter { it.type == C.TRACK_TYPE_AUDIO }
+    val textTracks = tracks.filter { it.type == C.TRACK_TYPE_TEXT }
+
+    fun trackLines(groups: List<androidx.media3.common.Tracks.Group>): String =
+        groups.flatMap { group ->
+            (0 until group.length).map { index ->
+                val f = group.getTrackFormat(index)
+                val selected = if (group.isTrackSelected(index)) " • ATIVA" else ""
+                val supported = if (group.isTrackSupported(index)) "compatível" else "não suportada"
+                buildString {
+                    append("  - ")
+                    append(f.language ?: "idioma não informado")
+                    append(" • ")
+                    append(f.label ?: f.sampleMimeType ?: f.codecs ?: "formato desconhecido")
+                    if (!f.codecs.isNullOrBlank()) append(" • ${f.codecs}")
+                    if (f.channelCount > 0) append(" • ${f.channelCount} canais")
+                    if (f.sampleRate > 0) append(" • ${f.sampleRate} Hz")
+                    if (f.averageBitrate > 0) append(" • ${f.averageBitrate / 1000} kb/s")
+                    append(" • $supported$selected")
+                }
+            }
+        }.joinToString("\n").ifBlank { "  - Nenhuma faixa encontrada" }
+
+    return buildString {
+        appendLine("ARQUIVO")
+        appendLine("Nome: ${uri.lastPathSegment?.substringAfterLast('/') ?: "não informado"}")
+        appendLine("Origem: ${uri.scheme ?: "?"} • MIME: ${sourceMime ?: "automático/não informado"}")
+        appendLine("Título: ${metadata?.title ?: "não informado"}")
+        appendLine("Duração: ${player.duration.takeIf { it > 0 }?.let { formatPlaybackTime(it) } ?: "não identificada"}")
+        appendLine("Posição: ${formatPlaybackTime(player.currentPosition)} • Velocidade: ${String.format(java.util.Locale.US, "%.2f", player.playbackParameters.speed)}x")
+        appendLine()
+        appendLine("VÍDEO")
+        appendLine(if (video != null) {
+            buildString {
+                append("${video.width} × ${video.height}")
+                if (video.frameRate > 0f) append(" • ${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
+                appendLine()
+                append("Codec/MIME: ${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
+                if (video.averageBitrate > 0) append(" • bitrate informado: ${video.averageBitrate / 1000} kb/s")
+                appendLine()
+                val color = video.colorInfo
+                val codecId = video.codecs?.lowercase(java.util.Locale.US).orEmpty()
+                val hdrType = when {
+                    codecId.startsWith("dvhe") || codecId.startsWith("dvh1") -> {
+                        val profile = Regex("\\.(\\d{2})").find(codecId)?.groupValues?.getOrNull(1)
+                        if (profile != null) "Dolby Vision • perfil $profile" else "Dolby Vision"
+                    }
+                    codecId.contains("hdr10+") || codecId.contains("smpte2094") -> "HDR10+ • metadados dinâmicos"
+                    color?.colorTransfer == C.COLOR_TRANSFER_ST2084 ->
+                        if (color.hdrStaticInfo != null) "HDR10/PQ • ST 2084" else "HDR PQ • ST 2084"
+                    color?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG • Hybrid Log-Gamma"
+                    else -> "SDR • sem sinal HDR reconhecido"
+                }
+                appendLine("Tipo de HDR: $hdrType")
+                append("Cor: ${if (color != null) "espaço=${color.colorSpace}, faixa=${color.colorRange}, transferência=${color.colorTransfer}" else "metadados não informados"}")
+                append(" • rotação=${video.rotationDegrees}°")
+            }
+        } else "Aguardando formato de vídeo")
+        appendLine()
+        appendLine("ÁUDIO ATIVO")
+        appendLine(if (audio != null) {
+            buildString {
+                append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
+                append(" • ${audio.channelCount} canais • ${audio.sampleRate} Hz")
+                if (audio.averageBitrate > 0) append(" • bitrate informado: ${audio.averageBitrate / 1000} kb/s")
+                append(" • ${audio.language ?: "idioma não informado"}")
+            }
+        } else "Nenhuma faixa ativa")
+        appendLine()
+        appendLine("TODAS AS FAIXAS DE ÁUDIO")
+        appendLine(trackLines(audioTracks))
+        appendLine()
+        appendLine("LEGENDAS")
+        appendLine("Legendas desativadas: ${player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
+        appendLine(trackLines(textTracks))
+        appendLine()
+        appendLine("ESTADO DO PLAYER")
+        appendLine("Reproduzindo: ${player.isPlaying} • Estado: ${stateLabel(player.playbackState)}")
+        appendLine("Volume: ${String.format(java.util.Locale.US, "%.2f", player.volume)} • Grupos de faixas: ${tracks.size}")
+    }
+}
+
 private fun signedPercent(value: Float): String =
     (if (value > 0f) "+" else "") + value.toInt() + "%"
-
-private fun motionStatusLabel(status: FrameInterpolationStatus): String = when (status) {
-    FrameInterpolationStatus.Disabled -> "Interpolação desligada"
-    FrameInterpolationStatus.NeedsRestart -> "Aguardando reinicialização do player"
-    FrameInterpolationStatus.Measuring -> "Analisando movimento do vídeo…"
-    is FrameInterpolationStatus.Active -> "${status.sourceFps} → ${status.outputFps} FPS • interpolando quadros"
-    is FrameInterpolationStatus.NotNeeded -> "Não necessária: vídeo já está em ${status.playingFps} FPS"
-    FrameInterpolationStatus.Live -> "Pausada para transmissão ao vivo"
-    FrameInterpolationStatus.Hdr -> "Pausada para preservar o HDR original"
-    FrameInterpolationStatus.Hot -> "Pausada para proteger a temperatura do aparelho"
-    FrameInterpolationStatus.BatterySaver -> "Pausada pelo modo economia de bateria"
-    FrameInterpolationStatus.CannotKeepUp -> "Pausada: GPU não acompanhou este vídeo"
-    FrameInterpolationStatus.Unsupported -> "GPU incompatível: reprodução normal mantida"
-}
 
 private fun stateLabel(state: Int): String = when (state) {
     Player.STATE_BUFFERING -> "Carregando vídeo…"

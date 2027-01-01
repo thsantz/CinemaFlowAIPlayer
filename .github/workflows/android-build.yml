@@ -2,14 +2,19 @@ name: Android build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feature/libvlc-audio-engine, feature/universal-player-no-interpolation ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   assemble-debug:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -21,9 +26,65 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.14.3'
+      - name: Install native MPV build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv gperf ninja-build pkg-config nasm yasm autoconf automake libtool libtool-bin gettext python3 cmake patchelf
+          python3 -m venv "$RUNNER_TEMP/meson-venv"
+          "$RUNNER_TEMP/meson-venv/bin/pip" install --upgrade 'meson>=1.11,<2'
+          echo "$RUNNER_TEMP/meson-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/meson-venv/bin/meson" --version
+
+      - name: Build DVD-capable MPV 0.42 and FFmpeg filters
+        run: bash tools/build-dvd-mpv-native.sh
+
       - name: Build debug APK
         run: gradle assembleDebug
+      - name: Verify native libraries in the final APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAR="app/build/generated/dvd-mpv/libmpv-custom.aar"
+          TMP="$(mktemp -d)"
+          echo "=== Custom AAR checksum ==="
+          sha256sum "$AAR"
+          echo "Expected: $(cat "$AAR.sha256")"
+          test "$(sha256sum "$AAR" | awk '{print $1}')" = "$(cat "$AAR.sha256")"
+          unzip -p "$AAR" jni/arm64-v8a/libavfilter.so > "$TMP/aar-libavfilter.so"
+          unzip -p "$APK" lib/arm64-v8a/libavfilter.so > "$TMP/apk-libavfilter.so"
+          unzip -p "$AAR" jni/arm64-v8a/libmpv.so > "$TMP/aar-libmpv.so"
+          unzip -p "$APK" lib/arm64-v8a/libmpv.so > "$TMP/apk-libmpv.so"
+          echo "=== Native library SHA-256: AAR vs APK ==="
+          sha256sum "$TMP/aar-libavfilter.so" "$TMP/apk-libavfilter.so" "$TMP/aar-libmpv.so" "$TMP/apk-libmpv.so"
+          echo "=== Native implementation checks ==="
+          # The native build script already validates FFmpeg filter and MPV DVD
+          # symbols with the NDK toolchain. Here verify byte-for-byte that Gradle
+          # packaged those exact, previously validated libraries into the APK.
+          cmp -s "$TMP/aar-libavfilter.so" "$TMP/apk-libavfilter.so" || {
+            echo "APK libavfilter.so differs from the custom DVD MPV AAR" >&2
+            exit 1
+          }
+          cmp -s "$TMP/aar-libmpv.so" "$TMP/apk-libmpv.so" || {
+            echo "APK libmpv.so differs from the custom DVD MPV AAR" >&2
+            exit 1
+          }
+          # Validate the final packaged binary itself, not only AAR/APK equality.
+          strings "$TMP/apk-libmpv.so" | grep -Fq "mpv v0.42.0" || {
+            echo "Final APK does not contain MPV 0.42.0" >&2
+            strings "$TMP/apk-libmpv.so" | grep -E "mpv v0\\.[0-9]+" | head -5 || true
+            exit 1
+          }
+          if strings "$TMP/apk-libmpv.so" | grep -Fq "mpv v0.41.0" ||
+             strings "$TMP/apk-libmpv.so" | grep -Fq "DVD menu support has been removed"; then
+            echo "Final APK contains stale MPV or disabled DVD-menu code" >&2
+            exit 1
+          fi
+          strings "$TMP/apk-libmpv.so" | grep -Fq "DVD ISO image detected" || {
+            echo "Final APK is missing the DVD ISO handler" >&2
+            exit 1
+          }
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
