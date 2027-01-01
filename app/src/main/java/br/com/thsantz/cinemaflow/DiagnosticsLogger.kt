@@ -3,8 +3,6 @@ package br.com.thsantz.cinemaflow
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import io.github.ivorisnoob.smoothmotion.core.SmoothMotionLog
-import io.github.ivorisnoob.smoothmotion.core.SmoothMotionLogger
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -23,31 +21,41 @@ object DiagnosticsLogger {
     private val lock = Any()
     @Volatile private var initialized = false
     private lateinit var logFile: File
+    private lateinit var appContext: Context
 
     fun initialize(context: Context) {
         synchronized(lock) {
             if (initialized) return
-            logFile = File(context.applicationContext.filesDir, FILE_NAME)
+            appContext = context.applicationContext
+            logFile = File(appContext.filesDir, FILE_NAME)
             appendLocked("SYSTEM", "Diagnostics initialized")
             appendLocked("DEVICE", "manufacturer=${Build.MANUFACTURER}; model=${Build.MODEL}; device=${Build.DEVICE}; sdk=${Build.VERSION.SDK_INT}; release=${Build.VERSION.RELEASE}; app=${appVersion(context)}")
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 runCatching {
-                    val trace = StringWriter().also { writer ->
-                        error.printStackTrace(PrintWriter(writer))
-                    }.toString()
-                    record("FATAL_CRASH", "thread=${thread.name}\n$trace")
+                    val causeChain = generateSequence(error as Throwable?) { it.cause }
+                        .take(10)
+                        .joinToString(" <- ") { cause ->
+                            "${cause.javaClass.name}: ${cause.message ?: "(sem mensagem)"}"
+                        }
+                    val stackWriter = StringWriter()
+                    error.printStackTrace(PrintWriter(stackWriter))
+                    val runtime = Runtime.getRuntime()
+                    val memory = runCatching {
+                        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                        android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                    }.getOrNull()
+                    record(
+                        "FATAL_CRASH",
+                        "thread=${thread.name}; threadState=${thread.state}; cause=$causeChain; " +
+                            "runtimeUsedBytes=${runtime.totalMemory() - runtime.freeMemory()}; runtimeTotalBytes=${runtime.totalMemory()}; runtimeMaxBytes=${runtime.maxMemory()}; " +
+                            "systemAvailMemBytes=${memory?.availMem ?: -1L}; lowMemory=${memory?.lowMemory ?: false}; " +
+                            "fullStack=${stackWriter.toString().takeLast(22000)}"
+                    )
                 }
                 previous?.uncaughtException(thread, error)
             }
             initialized = true
-            // Capture the interpolation engine's own GL/decoder/governor logs in the
-            // persistent report as well as logcat; this exposes why frames are not synthesized.
-            SmoothMotionLog.logger = SmoothMotionLogger { priority, tag, message, error ->
-                val logText = if (error == null) message else message + "\n" + Log.getStackTraceString(error)
-                Log.println(priority, tag, logText)
-                record("MOTION_ENGINE_LOG", "priority=$priority; tag=$tag; $logText")
-            }
             AudioOutputDiagnostics.record(context.applicationContext)
             AudioCodecCompatibility.record()
         }
@@ -60,19 +68,86 @@ object DiagnosticsLogger {
         }
     }
 
+
+    fun recordMpvNative(prefix: String, level: Int, message: String) {
+        synchronized(lock) {
+            if (!initialized) return
+            runCatching {
+                val file = File(appContext.cacheDir, "cinemaflow-mpv.log")
+                if (file.exists() && file.length() > 512 * 1024) {
+                    file.writeText(file.readText().takeLast(384 * 1024))
+                }
+                val safe = message.replace("\u0000", "").replace(Regex("\\s+"), " ").trim()
+                file.appendText("[${timestamp()}] [level=$level] [$prefix] ${safe.take(1600)}\n")
+            }
+            appendLocked("MPV_NATIVE_LOG", "prefix=$prefix; level=$level; message=${message.take(600)}")
+        }
+    }
+
     fun report(context: Context): String = synchronized(lock) {
         if (!initialized) initialize(context)
-        val content = if (logFile.exists()) logFile.readText() else ""
+        val content = if (logFile.exists()) logFile.readLines() else emptyList()
+        val relevant = content.asSequence()
+            .filter { it.startsWith("[") }
+            .filterNot { line ->
+                line.contains("[PLAYBACK_HEARTBEAT]") ||
+                    line.contains("[MOTION_GPU_COUNTERS]") ||
+                    line.contains("[MOTION_ENGINE_LOG]") ||
+                    line.contains("[MOTION_STATUS]")
+            }
+            .toList()
+            .takeLast(100)
+            .map { line ->
+                val compact = line.replace(Regex("\\s+"), " ")
+                val diagnosticDetail = listOf(
+                    "[FATAL_CRASH]", "[PLAYER_ERROR]", "[LIBVLC_OPEN_ERROR]",
+                    "[LIBVLC_ERROR]", "[MPV_DVD_ERROR]", "[MPV_DVD_INIT_ERROR]",
+                    "[DVD_ISO_ALL_ENGINES_FAILED]", "[DVD_MENU]", "[DVD_TITLE]",
+                    "[LIBVLC_NATIVE_LOG]", "[LIBVLC_EVENT]", "[LIBVLC_DVD_NAV]", "[MPV_NATIVE_LOG]"
+                ).any(line::contains)
+                compact.take(
+                    when {
+                        line.contains("[FATAL_CRASH]") -> 16_000
+                        diagnosticDetail -> 3_200
+                        else -> 300
+                    }
+                )
+            }
+
+        val mpvNativeLog = runCatching {
+            File(context.cacheDir, "cinemaflow-mpv.log")
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.takeLast(24_000)
+                .orEmpty()
+        }.getOrElse { "Falha ao ler log nativo MPV: ${it.javaClass.simpleName}: ${it.message}" }
+        val mpvStartupTrace = runCatching {
+            File(context.cacheDir, "cinemaflow-mpv-startup.log")
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.takeLast(12_000)
+                .orEmpty()
+        }.getOrElse { "Falha ao ler rastreamento nativo MPV: ${it.javaClass.simpleName}: ${it.message}" }
+        val nativeLog = runCatching {
+            File(context.cacheDir, "cinemaflow-libvlc.log")
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.takeLast(12_000)
+                .orEmpty()
+        }.getOrElse { "Falha ao ler log nativo: ${it.javaClass.simpleName}: ${it.message}" }
         buildString {
-            appendLine("CINEMAFLOW AI PLAYER — RELATÓRIO DE DIAGNÓSTICO")
-            appendLine("Gerado: ${timestamp()}")
-            appendLine("Versão: ${appVersion(context)}")
-            appendLine("Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL}")
-            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine("O relatório pode conter caminhos locais de arquivos e detalhes técnicos. Revise antes de compartilhar.")
-            appendLine("=".repeat(64))
-            append(content)
-            if (content.isBlank()) appendLine("Nenhum evento registrado.")
+            appendLine("CINEMAFLOW • DIAGNÓSTICO PROFUNDO")
+            appendLine("${appVersion(context)} | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
+            appendLine("Eventos recentes: ${relevant.size} (máx. 100; linhas compactadas)")
+            appendLine("--- EVENTOS DO APLICATIVO ---")
+            relevant.forEach(::appendLine)
+            if (relevant.isEmpty()) appendLine("Sem eventos.")
+            appendLine("--- LOG NATIVO MPV (últimos 24 KB) ---")
+            appendLine(if (mpvNativeLog.isBlank()) "Sem log nativo MPV disponível." else mpvNativeLog)
+            appendLine("--- RASTREAMENTO DE INICIALIZAÇÃO MPV (últimos 12 KB) ---")
+            appendLine(if (mpvStartupTrace.isBlank()) "Sem rastreamento nativo MPV disponível." else mpvStartupTrace)
+            appendLine("--- LOG NATIVO LIBVLC (últimos 12 KB) ---")
+            appendLine(if (nativeLog.isBlank()) "Sem log nativo disponível." else nativeLog)
         }
     }
 
@@ -93,7 +168,8 @@ object DiagnosticsLogger {
                 val tail = old.takeLast(KEEP_BYTES)
                 logFile.writeText("[LOG ROTATED — older events removed]\n$tail")
             }
-            logFile.appendText("[${timestamp()}] [$event] ${details.replace("\u0000", "")}\n")
+            val singleLine = details.replace("\u0000", "").replace(Regex("\\s+"), " ").trim()
+            logFile.appendText("[${timestamp()}] [$event] $singleLine\n")
         }
     }
 

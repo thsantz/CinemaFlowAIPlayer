@@ -14,6 +14,7 @@ import android.view.WindowManager
  */
 data class HdrDisplayCapabilities(
     val hdr10Supported: Boolean,
+    val hdr10PlusSupported: Boolean,
     val hlgSupported: Boolean,
     val dolbyVisionSupported: Boolean,
     val hdrTypes: List<Int>,
@@ -21,10 +22,11 @@ data class HdrDisplayCapabilities(
 ) {
     val summary: String
         get() = when {
+            dolbyVisionSupported -> "Tela anuncia Dolby Vision"
+            hdr10PlusSupported -> "Tela anuncia HDR10+"
             hdr10Supported -> "Tela anuncia HDR10" +
                 if (wideColorGamut) " + wide color gamut" else ""
             hlgSupported -> "Tela anuncia HLG"
-            dolbyVisionSupported -> "Tela anuncia Dolby Vision"
             else -> "Tela sem HDR anunciado"
         }
 
@@ -44,6 +46,8 @@ data class HdrDisplayCapabilities(
                 display?.isWideColorGamut == true
             return HdrDisplayCapabilities(
                 hdr10Supported = types.contains(Display.HdrCapabilities.HDR_TYPE_HDR10),
+                hdr10PlusSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    types.contains(Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS),
                 hlgSupported = types.contains(Display.HdrCapabilities.HDR_TYPE_HLG),
                 dolbyVisionSupported = types.contains(Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION),
                 hdrTypes = types,
