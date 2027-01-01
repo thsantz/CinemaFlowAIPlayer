@@ -746,10 +746,13 @@ private fun CinemaPlayer(
                 val width = video?.width ?: 0
                 val height = video?.height ?: 0
                 val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
-                processingAllowed = lowResolution && !hdrContent
+                val sdrMetadataConfirmed = transfer != null &&
+                    transfer != C.COLOR_TRANSFER_ST2084 && transfer != C.COLOR_TRANSFER_HLG &&
+                    !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
+                processingAllowed = lowResolution && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=720p; hdr=$hdrContent; reason=${if (hdrContent) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "low_resolution_SDR"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=720p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "low_resolution_SDR"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
