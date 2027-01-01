@@ -746,8 +746,7 @@ private fun CinemaPlayer(
                 val width = video?.width ?: 0
                 val height = video?.height ?: 0
                 val filterResolutionAllowed = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
-                val sdrMetadataConfirmed = transfer != null &&
-                    transfer != C.COLOR_TRANSFER_ST2084 && transfer != C.COLOR_TRANSFER_HLG &&
+                val sdrMetadataConfirmed = transfer == C.COLOR_TRANSFER_SDR &&
                     !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
                 processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
@@ -1049,7 +1048,7 @@ private fun CinemaPlayer(
                     TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
                 Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nFILTROS DE IMAGEM\n" +
-                    "Estado: " + if (processingAllowed && !hdrContent) "LIBERADOS • SDR até 1080p" else "BLOQUEADOS • HDR/metadados desconhecidos/resolução acima de 1080p" + "\n" +
+                    "Estado: " + (if (processingAllowed && !hdrContent) "LIBERADOS • SDR até 1080p" else "BLOQUEADOS • HDR/metadados desconhecidos/resolução acima de 1080p") + "\n" +
                     "Saturação: ${imageSaturation.toInt()}% • Contraste: ${signedPercent(imageContrast)} • Brilho: ${signedPercent(imageBrightness)} • Sombras: ${signedPercent(imageShadows)} • Nitidez/unsharp: ${imageSharpness.toInt()}%" +
                     "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
                     color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
