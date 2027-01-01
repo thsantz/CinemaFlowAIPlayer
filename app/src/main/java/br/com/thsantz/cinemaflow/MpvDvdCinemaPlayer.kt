@@ -415,7 +415,7 @@ internal fun MpvDvdCinemaPlayer(
                         // This avoids a failing MediaCodec-copy/lavfi path on some Android GPUs.
                         // Native deinterlacing keeps the original cadence (NTSC ~29.97 / PAL 25).
                         mpv.setOptionString("hwdec", "no")
-                        mpv.setOptionString("deinterlace", "no")
+                        mpv.setOptionString("deinterlace", "yes")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -458,7 +458,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.command(arrayOf("loadfile", input))
                         DiagnosticsLogger.record("MPV_BOOT_STEP", "step=loadfile_command_sent")
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd") + "; hwdec=no; nativeDeinterlace=off; optionalFilters=off")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd") + "; hwdec=no; nativeDeinterlace=bwdif; deinterlaceOption=yes; optionalFilters=off")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
