@@ -293,7 +293,7 @@ prepare_old = """static void prepare_environment(JNIEnv *env, MPVInstance* insta
 
     init_methods_cache(env);
 }"""
-prepare_new = """static void prepare_environment(JNIEnv *env, MPVInstance* instance) {
+prepare_new = """static bool prepare_environment(JNIEnv *env, MPVInstance* instance) {
     mpv_startup_trace(env, instance->appCtx, "prepare_environment_enter");
     setlocale(LC_NUMERIC, "C");
     mpv_startup_trace(env, instance->appCtx, "locale_set");
@@ -313,8 +313,9 @@ prepare_new = """static void prepare_environment(JNIEnv *env, MPVInstance* insta
     }
 
     mpv_startup_trace(env, instance->appCtx, "init_methods_cache_begin");
-    init_methods_cache(env);
-    mpv_startup_trace(env, instance->appCtx, env->ExceptionCheck() ? "init_methods_cache_java_exception" : "init_methods_cache_complete");
+    const bool cache_ok = init_methods_cache(env, instance->appCtx);
+    mpv_startup_trace(env, instance->appCtx, cache_ok ? "init_methods_cache_complete" : "init_methods_cache_failed");
+    return cache_ok;
 }"""
 if prepare_old not in s: raise SystemExit("prepare_environment body patch point missing")
 s = s.replace(prepare_old, prepare_new, 1)
@@ -328,7 +329,13 @@ s = s.replace('''    instance->appCtx = env->NewGlobalRef(appctx);
 
     instance->mpv = mpv_create();''','''    instance->appCtx = env->NewGlobalRef(appctx);
     mpv_startup_trace(env, appctx, "global_refs_created");
-    prepare_environment(env, instance);
+    if (!prepare_environment(env, instance)) {
+        mpv_startup_trace(env, appctx, "nativeCreate_abort_jni_cache");
+        if (instance->appCtx) env->DeleteGlobalRef(instance->appCtx);
+        if (instance->javaObject) env->DeleteGlobalRef(instance->javaObject);
+        delete instance;
+        return 0;
+    }
     mpv_startup_trace(env, appctx, "prepare_environment_complete");
 
     mpv_startup_trace(env, appctx, "mpv_create_begin");
@@ -358,11 +365,11 @@ s = s.replace("init_methods_cache(env);", "init_methods_cache(env, instance->app
 main.write_text(s)
 
 h = header.read_text()
-h = h.replace("void init_methods_cache(JNIEnv *env);", "void init_methods_cache(JNIEnv *env, jobject appctx);\nvoid mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step);", 1)
+h = h.replace("void init_methods_cache(JNIEnv *env);", "bool init_methods_cache(JNIEnv *env, jobject appctx);\nvoid mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step);", 1)
 header.write_text(h)
 
 s = utils.read_text()
-s = s.replace("void init_methods_cache(JNIEnv *env) {", """void init_methods_cache(JNIEnv *env, jobject appctx) {
+s = s.replace("void init_methods_cache(JNIEnv *env) {", """bool init_methods_cache(JNIEnv *env, jobject appctx) {\n    static bool cache_complete = false;
     mpv_startup_trace(env, appctx, "jni_cache_enter");""", 1)
 s = s.replace("""        auto find_and_ref = [&](const char* name) -> jclass {
             jclass localClass = env->FindClass(name);
@@ -418,14 +425,13 @@ for old, new in repls.items():
     s = s.replace(old, new, 1)
 s = s.replace("""        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V"); // logMessage(String, int, String)
     });""", """        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V"); // logMessage(String, int, String)
-        const bool complete = java_Integer && java_Integer_init && java_Double && java_Double_init &&
+        cache_complete = java_Integer && java_Integer_init && java_Double && java_Double_init &&
             java_Boolean && java_Boolean_init && mpv_MPVLib && mpv_MPVLib_event &&
             mpv_MPVLib_eventEndFile && mpv_MPVLib_eventProperty_S && mpv_MPVLib_eventProperty_Sb &&
             mpv_MPVLib_eventProperty_Sl && mpv_MPVLib_eventProperty_Sd &&
             mpv_MPVLib_eventProperty_SS && mpv_MPVLib_logMessage_SiS;
-        mpv_startup_trace(env, appctx, complete ? "jni_cache_complete" : "jni_cache_incomplete");
-    });""", 1)
-utils.write_text(s)
+        mpv_startup_trace(env, appctx, cache_complete ? "jni_cache_complete" : "jni_cache_incomplete");
+    });\n    return cache_complete;\n""", 1)\nutils.write_text(s)
 PY
 mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
 cp -f "$BUILT_LIBMPV" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
