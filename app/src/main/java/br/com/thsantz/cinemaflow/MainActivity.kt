@@ -412,6 +412,7 @@ private fun CinemaPlayer(
     val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
+    var liveStatsText by remember(uri) { mutableStateOf("Aguardando bitrate do demuxer…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
@@ -575,6 +576,22 @@ private fun CinemaPlayer(
     LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed, highResolutionProcessingBlocked) {
         sharpnessEffect.amount = if (processingAllowed && !highResolutionProcessingBlocked) imageSharpness / 100f else 0f
         DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && !highResolutionProcessingBlocked && imageSharpness > 0f}; resolutionBlocked=$highResolutionProcessingBlocked; hdrBypass=insideEffect")
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            val video = player.videoFormat
+            val audio = player.audioFormat
+            fun kbps(value: Int?): String = if (value == null || value <= 0) "n/d" else "${value / 1000} kb/s"
+            liveStatsText = buildString {
+                append("Vídeo: ${kbps(video?.averageBitrate)}")
+                append(" • Áudio: ${kbps(audio?.averageBitrate)}")
+                append(" • FPS fonte: ${video?.frameRate?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "%.3f", it) } ?: "n/d"}")
+                append(" • Posição: ${formatPlaybackTime(player.currentPosition)}")
+                appendLine()
+                append("Bitrate = valor reportado pelo formato/demuxer; não é medição instantânea de rede.")
+            }
+            delay(1_000)
+        }
     }
     LaunchedEffect(player) {
         while (true) {
@@ -960,7 +977,7 @@ private fun CinemaPlayer(
                         DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
                             listOf(
                                 "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                                "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                "Pan & Scan 16:9 • cortar laterais" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
                                 "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
                             ).forEach { (label, mode) ->
                                 DropdownMenuItem(
@@ -1017,7 +1034,8 @@ private fun CinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
-                Text(buildDetailedMediaInfo(player, uri, mediaMimeType), color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
+                Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
+                    color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
 
@@ -1242,7 +1260,7 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
                 if (video.frameRate > 0f) append(" • ${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
                 appendLine()
                 append("Codec/MIME: ${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
-                if (video.averageBitrate > 0) append(" • ${video.averageBitrate / 1000} kb/s")
+                if (video.averageBitrate > 0) append(" • bitrate informado: ${video.averageBitrate / 1000} kb/s")
                 appendLine()
                 val color = video.colorInfo
                 val codecId = video.codecs?.lowercase(java.util.Locale.US).orEmpty()
@@ -1268,7 +1286,7 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
             buildString {
                 append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
                 append(" • ${audio.channelCount} canais • ${audio.sampleRate} Hz")
-                if (audio.averageBitrate > 0) append(" • ${audio.averageBitrate / 1000} kb/s")
+                if (audio.averageBitrate > 0) append(" • bitrate informado: ${audio.averageBitrate / 1000} kb/s")
                 append(" • ${audio.language ?: "idioma não informado"}")
             }
         } else "Nenhuma faixa ativa")
