@@ -556,6 +556,17 @@ internal fun MpvDvdCinemaPlayer(
                     Text(status, color = Color.LightGray, fontSize = 10.sp)
                 }
                 Text(if (isoMode) "DVD" else "VOB", color = Color(0xFF63E4F2), fontSize = 11.sp)
+                TextButton(
+                    onClick = {
+                        controls = false
+                        audioMenu = false
+                        subtitleMenu = false
+                        aspectMenu = false
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("OCULTAR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -574,7 +585,7 @@ internal fun MpvDvdCinemaPlayer(
                         IconButton(onClick = { engine?.command(arrayOf("discnav", "up")) }, enabled = loaded, modifier = Modifier.size(38.dp)) {
                             Icon(Icons.Default.KeyboardArrowUp, "DVD: cima", tint = Color.White)
                         }
-                        IconButton(onClick = { engine?.command(arrayOf("discnav", "activate")) }, enabled = loaded, modifier = Modifier.size(42.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))) {
+                        IconButton(onClick = { engine?.command(arrayOf("discnav", "select")) }, enabled = loaded, modifier = Modifier.size(42.dp).background(Color(0xFF63E4F2), RoundedCornerShape(50))) {
                             Icon(Icons.Default.Check, "DVD: selecionar", tint = Color(0xFF07121C))
                         }
                         IconButton(onClick = { engine?.command(arrayOf("discnav", "down")) }, enabled = loaded, modifier = Modifier.size(38.dp)) {
@@ -614,14 +625,14 @@ internal fun MpvDvdCinemaPlayer(
                         if (isoMode) {
                             TextButton(
                                 onClick = {
-                                    runCatching { engine?.command(arrayOf("discnav", "menu")) }
-                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=discnav-menu-root;command=discnav menu;sent=true") }
+                                    runCatching { engine?.command(arrayOf("discnav", "title-menu")) }
+                                        .onSuccess { DiagnosticsLogger.record("DVD_MENU_COMMAND", "action=discnav-title-menu;command=discnav title-menu;sent=true") }
                                         .onFailure { DiagnosticsLogger.record("DVD_MENU_COMMAND_ERROR", it.message ?: "discnav menu failed") }
                                 },
                                 enabled = loaded,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                Text("MENU DO DISCO", color = if (dvdMenuActive) Color(0xFF63E4F2) else Color.White,
+                                Text("MENU PRINCIPAL", color = if (dvdMenuActive) Color(0xFF63E4F2) else Color.White,
                                     fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
