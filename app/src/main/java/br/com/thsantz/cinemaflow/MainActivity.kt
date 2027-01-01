@@ -532,7 +532,7 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Restore safe policy: image effects only for known sources up to 1080p; HDR is bypassed by each effect shader.
+    // Image effects stay bypassed until confirmed SDR metadata and a source up to 720p are available.
     val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
         if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
             SmoothMotion.install(
@@ -703,7 +703,7 @@ private fun CinemaPlayer(
                     lastResolutionSignature = signature
                     DiagnosticsLogger.record(
                         "VIDEO_PROCESSING_POLICY",
-                        "resolution=$signature; imageFilters=disabled_above_1080p_or_hdr; hdrImageFilters=identity; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
+                        "resolution=$signature; imageFilterLimit=720p_SDR_only; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
                     )
                 }
             }
@@ -1130,8 +1130,8 @@ private fun CinemaPlayer(
                     Text(
                         if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
                         else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
-                        else if (!processingAllowed) "Filtros desativados acima de 1080p para preservar a imagem original."
-                        else "Filtros disponíveis para SDR até 1080p. HDR/Dolby Vision permanece intocado.",
+                        else if (!processingAllowed) "Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos."
+                        else "Filtros disponíveis somente para SDR de baixa resolução até 720p. HDR/Dolby Vision permanece intocado.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
                     ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSaturation = it }
