@@ -428,7 +428,7 @@ s = s.replace("""        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "log
     });""", """        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V"); // logMessage(String, int, String)
         cache_complete = java_Integer && java_Integer_init && java_Double && java_Double_init &&
             java_Boolean && java_Boolean_init && mpv_MPVLib && mpv_MPVLib_event &&
-            mpv_MPVLib_eventEndFile && mpv_MPVLib_eventProperty_S && mpv_MPVLib_eventProperty_Sb &&
+            mpv_MPVLib_eventProperty_S && mpv_MPVLib_eventProperty_Sb &&
             mpv_MPVLib_eventProperty_Sl && mpv_MPVLib_eventProperty_Sd &&
             mpv_MPVLib_eventProperty_SS && mpv_MPVLib_logMessage_SiS;
         mpv_startup_trace(env, appctx, cache_complete ? "jni_cache_complete" : "jni_cache_incomplete");
@@ -436,6 +436,21 @@ s = s.replace("""        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "log
     return cache_complete;
 """, 1)
 utils.write_text(s)
+ 
+# Some pinned base AARs expose the legacy MPVLib API without eventEndFile().
+# Treat this callback as optional and fall back to event(int), avoiding a
+# startup abort when the optional detailed callback is absent.
+event_cpp = utils.parent / "event.cpp"
+event_src = event_cpp.read_text()
+old_event = 'env->CallVoidMethod(instance->javaObject, mpv_MPVLib_eventEndFile, end_file->reason, end_file->error);'
+new_event = '''if (mpv_MPVLib_eventEndFile) {
+        env->CallVoidMethod(instance->javaObject, mpv_MPVLib_eventEndFile, end_file->reason, end_file->error);
+    } else {
+        env->CallVoidMethod(instance->javaObject, mpv_MPVLib_event, MPV_EVENT_END_FILE);
+    }'''
+if old_event not in event_src:
+    raise SystemExit("Could not locate optional end-file JNI callback")
+event_cpp.write_text(event_src.replace(old_event, new_event, 1))
 PY
 mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
 cp -f "$BUILT_LIBMPV" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
