@@ -745,14 +745,14 @@ private fun CinemaPlayer(
                 hdrContent = sourceHdr.contains("HDR", ignoreCase = true) || sourceHdr.contains("Dolby Vision", ignoreCase = true) || sourceHdr.startsWith("HLG")
                 val width = video?.width ?: 0
                 val height = video?.height ?: 0
-                val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+                val filterResolutionAllowed = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
                 val sdrMetadataConfirmed = transfer != null &&
                     transfer != C.COLOR_TRANSFER_ST2084 && transfer != C.COLOR_TRANSFER_HLG &&
                     !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
-                processingAllowed = lowResolution && !hdrContent && sdrMetadataConfirmed
+                processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=720p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "low_resolution_SDR"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
@@ -1048,7 +1048,10 @@ private fun CinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
-                Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
+                Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nFILTROS DE IMAGEM\n" +
+                    "Estado: " + if (processingAllowed && !hdrContent) "LIBERADOS • SDR até 1080p" else "BLOQUEADOS • HDR/metadados desconhecidos/resolução acima de 1080p" + "\n" +
+                    "Saturação: ${imageSaturation.toInt()}% • Contraste: ${signedPercent(imageContrast)} • Brilho: ${signedPercent(imageBrightness)} • Sombras: ${signedPercent(imageShadows)} • Nitidez/unsharp: ${imageSharpness.toInt()}%" +
+                    "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
                     color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
@@ -1120,7 +1123,7 @@ private fun CinemaPlayer(
                     Text(
                         when {
                             !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
-                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis somente para SDR de baixa resolução (até 720p). Reprodução nativa."
+                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision permanece intacto."
                             else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
@@ -1130,8 +1133,8 @@ private fun CinemaPlayer(
                     Text(
                         if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
                         else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
-                        else if (!processingAllowed) "Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos."
-                        else "Filtros disponíveis somente para SDR de baixa resolução até 720p. HDR/Dolby Vision permanece intocado.",
+                        else if (!processingAllowed) "Filtros disponíveis para SDR até 1920×1080; HDR e resoluções maiores permanecem intactos."
+                        else "Filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision permanece intocado.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
                     ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSaturation = it }
