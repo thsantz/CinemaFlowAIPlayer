@@ -199,10 +199,12 @@ internal fun MpvDvdCinemaPlayer(
         val width = mpv.getPropertyInt("video-params/w") ?: 0
         val height = mpv.getPropertyInt("video-params/h") ?: 0
         val transfer = mpv.getPropertyString("video-params/transfer").orEmpty()
-        val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
+        val codec = mpv.getPropertyString("video-codec").orEmpty()
+        val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true) ||
+            codec.startsWith("dvhe", true) || codec.startsWith("dvh1", true)
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
         val knownSdr = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
-        dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr
+        dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr && codec.isNotBlank() && !codec.startsWith("dvhe", true) && !codec.startsWith("dvh1", true)
         if (!dvdImageFiltersAllowed) {
             runCatching { mpv.command(arrayOf("vf", "clr", "")) }
             DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=720p")
@@ -245,7 +247,7 @@ internal fun MpvDvdCinemaPlayer(
                 mpv.setPropertyString("video-sync", if (canInterpolate) "display-resample" else "audio")
                 mpv.setPropertyString("interpolation", if (canInterpolate) "yes" else "no")
                 mpv.setPropertyString("tscale", "oversample")
-                mpv.setPropertyString("display-fps-override", if (canInterpolate) dvdInterpolationTargetFps.toString() else "0")
+                mpv.setPropertyString("override-display-fps", if (canInterpolate) dvdInterpolationTargetFps.toString() else "0")
             }.onFailure { DiagnosticsLogger.record("DVD_INTERPOLATION_ERROR", it.message ?: "MPV interpolation setting failed") }
             DiagnosticsLogger.record("DVD_INTERPOLATION", "requested=$dvdInterpolationEnabled; allowed=$canInterpolate; targetFps=$dvdInterpolationTargetFps; backend=mpv; mode=display-resample")
         }
