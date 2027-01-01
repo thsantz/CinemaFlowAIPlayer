@@ -426,6 +426,7 @@ private fun CinemaPlayer(
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
     var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
     var processingAllowed by remember(uri) { mutableStateOf(false) }
+    var hdrContent by remember(uri) { mutableStateOf(false) }
     var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(true) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
@@ -529,8 +530,8 @@ private fun CinemaPlayer(
         builtPlayer
     }
     // Restore safe policy: image effects only for known sources up to 1080p; HDR is bypassed by each effect shader.
-    val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed) {
-        if (resolutionPreflightComplete && processingAllowed) {
+    val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
+        if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
             SmoothMotion.install(
                 player, context,
                 SmoothMotionConfig(enabled = false, maxFps = 90),
@@ -549,16 +550,16 @@ private fun CinemaPlayer(
         player.playWhenReady = resumeWhenReady
         player.prepare()
     }
-    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps, highResolutionProcessingBlocked) {
+    LaunchedEffect(smoothMotion, interpolationEnabled, interpolationTargetFps, highResolutionProcessingBlocked, hdrContent) {
         val engineTargetFps = interpolationTargetFps.coerceIn(60, 120)
-        val motionAllowed = !highResolutionProcessingBlocked && interpolationEnabled && smoothMotion?.isSupported == true
+        val motionAllowed = !highResolutionProcessingBlocked && !hdrContent && interpolationEnabled && smoothMotion?.isSupported == true
         smoothMotion?.let {
             it.maxFps = engineTargetFps
             it.enabled = motionAllowed
         }
         DiagnosticsLogger.record(
             "INTERPOLATION_SETTING",
-            "enabled=$motionAllowed; processingAllowed=$processingAllowed; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
+            "enabled=$motionAllowed; processingAllowed=$processingAllowed; hdrContent=$hdrContent; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
         )
     }
     LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
@@ -721,6 +722,8 @@ private fun CinemaPlayer(
                     }
                     audioCodec + channels + rate
                 } ?: "Áudio: faixa ainda não selecionada"
+                hdrContent = sourceHdr.contains("HDR", ignoreCase = true) || sourceHdr.contains("Dolby Vision", ignoreCase = true) || sourceHdr.startsWith("HLG")
+                DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled; interpolation=disabled; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
@@ -1061,7 +1064,7 @@ private fun CinemaPlayer(
                     Text("INTERPOLAÇÃO DE QUADROS", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = interpolationEnabled, onCheckedChange = { interpolationEnabled = it },
-                            enabled = smoothMotion?.isSupported == true && processingAllowed && !highResolutionProcessingBlocked, modifier = Modifier.size(34.dp))
+                            enabled = smoothMotion?.isSupported == true && processingAllowed && !highResolutionProcessingBlocked && !hdrContent, modifier = Modifier.size(34.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Interpolar movimento", color = Color.White, fontSize = 10.sp)
                             Text(if (smoothMotion?.isSupported == true) "GPU disponível • processamento opcional"
@@ -1094,7 +1097,7 @@ private fun CinemaPlayer(
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
-                        else if (!processingAllowed) "Filtros desativados acima de 1080p e em HDR/Dolby Vision para preservar a imagem original."
+                        else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."\n                        else if (!processingAllowed) "Filtros desativados acima de 1080p para preservar a imagem original."
                         else "Filtros disponíveis para SDR até 1080p. HDR/Dolby Vision permanece intocado.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
