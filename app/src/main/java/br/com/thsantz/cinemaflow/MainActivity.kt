@@ -507,14 +507,14 @@ private fun CinemaPlayer(
         videoWidth = width
         videoHeight = height
         // Keep image processing disabled until Media3 confirms SDR color metadata.
-        // Filters are reserved for low-resolution sources (up to 720p).
+        // Filters are available for SDR sources up to 1920x1080.
         processingAllowed = false
         highResolutionProcessingBlocked = above1080p
         if (above1080p) interpolationEnabled = false
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=720p; interpolationBlocked=$above1080p"
+            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
         )
     }
 
@@ -532,7 +532,7 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Image effects stay bypassed until confirmed SDR metadata and a source up to 720p are available.
+    // Image effects stay bypassed until confirmed SDR metadata and a source up to 1080p are available.
     val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
         if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
             SmoothMotion.install(
@@ -703,7 +703,7 @@ private fun CinemaPlayer(
                     lastResolutionSignature = signature
                     DiagnosticsLogger.record(
                         "VIDEO_PROCESSING_POLICY",
-                        "resolution=$signature; imageFilterLimit=720p_SDR_only; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
+                        "resolution=$signature; imageFilterLimit=1080p_SDR_only; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
                     )
                 }
             }
@@ -742,7 +742,9 @@ private fun CinemaPlayer(
                     }
                     audioCodec + channels + rate
                 } ?: "Áudio: faixa ainda não selecionada"
-                hdrContent = sourceHdr.contains("HDR", ignoreCase = true) || sourceHdr.contains("Dolby Vision", ignoreCase = true) || sourceHdr.startsWith("HLG")
+                hdrContent = codec.startsWith("dvhe") || codec.startsWith("dvh1") ||
+                    codec.contains("hdr10+", ignoreCase = true) ||
+                    transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG
                 val width = video?.width ?: 0
                 val height = video?.height ?: 0
                 val filterResolutionAllowed = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
