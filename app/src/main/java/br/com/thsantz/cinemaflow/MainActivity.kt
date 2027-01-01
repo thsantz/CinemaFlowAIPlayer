@@ -1097,7 +1097,8 @@ private fun CinemaPlayer(
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
-                        else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."\n                        else if (!processingAllowed) "Filtros desativados acima de 1080p para preservar a imagem original."
+                        else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
+                        else if (!processingAllowed) "Filtros desativados acima de 1080p para preservar a imagem original."
                         else "Filtros disponíveis para SDR até 1080p. HDR/Dolby Vision permanece intocado.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
