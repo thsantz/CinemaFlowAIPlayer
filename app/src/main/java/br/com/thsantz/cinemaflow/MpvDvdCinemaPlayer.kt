@@ -88,6 +88,7 @@ internal fun MpvDvdCinemaPlayer(
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
+    var dvdImageFiltersAllowed by remember(uri) { mutableStateOf(false) }
     var lastFpsDiagnosticAt by remember(uri) { mutableLongStateOf(0L) }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -179,6 +180,7 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("FAIXAS")
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
             appendLine("Bitrates atualizados a cada segundo pelo demuxer")
+            appendLine("Filtros de imagem: somente SDR até 720p")
         }
     }
 
@@ -187,10 +189,12 @@ internal fun MpvDvdCinemaPlayer(
         val height = mpv.getPropertyInt("video-params/h") ?: 0
         val transfer = mpv.getPropertyString("video-params/transfer").orEmpty()
         val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
-        val highResolution = width <= 0 || height <= 0 || maxOf(width, height) > 1920 || minOf(width, height) > 1080
-        if (hdr || highResolution) {
+        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+        val knownSdr = transfer.isNotBlank() && !hdr
+        dvdImageFiltersAllowed = lowResolution && knownSdr
+        if (!dvdImageFiltersAllowed) {
             runCatching { mpv.command(arrayOf("vf", "clr", "")) }
-            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else "above_1080p_or_unknown"}; resolution=${width}x$height")
+            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_unknown"}; resolution=${width}x$height; transfer=$transfer; limit=720p")
             return
         }
         val filters = mutableListOf<String>()
@@ -920,22 +924,24 @@ internal fun MpvDvdCinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showImageSettings = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
-                Text("Upscale Lanczos (não é super-resolução por IA). Filtros desligados automaticamente em HDR e acima de 1080p.",
+                Text("Upscale Lanczos (não é super-resolução por IA). Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos.",
                     color = Color(0xFF9BAAC2), fontSize = 8.sp, lineHeight = 11.sp)
+                Text(if (dvdImageFiltersAllowed) "Filtros liberados • SDR baixa resolução" else "Filtros bloqueados • este vídeo será reproduzido sem alterações",
+                    color = if (dvdImageFiltersAllowed) Color(0xFF63E4F2) else Color(0xFFFFB86B), fontSize = 8.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("UPSCALE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    listOf(1, 2, 3).forEach { factor -> FilterChoice("$factor×", upscaleFactor == factor) { upscaleFactor = factor } }
+                    listOf(1, 2, 3).forEach { factor -> FilterChoice("$factor×", upscaleFactor == factor, enabled = dvdImageFiltersAllowed) { upscaleFactor = factor } }
                 }
-                DvdAdjustmentSlider("Redução de ruído", noiseReduction, "${noiseReduction.toInt()}%", 0f..100f) { noiseReduction = it }
+                DvdAdjustmentSlider("Redução de ruído", noiseReduction, "${noiseReduction.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { noiseReduction = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = deblocking, onCheckedChange = { deblocking = it }, modifier = Modifier.size(32.dp))
+                    Checkbox(checked = deblocking, onCheckedChange = { deblocking = it }, enabled = dvdImageFiltersAllowed, modifier = Modifier.size(32.dp))
                     Text("Deblocking MPEG", color = Color.White, fontSize = 9.sp)
                 }
-                DvdAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f) { imageSaturation = it }
-                DvdAdjustmentSlider("Contraste", imageContrast, signedDvdPercent(imageContrast), -100f..100f) { imageContrast = it }
-                DvdAdjustmentSlider("Brilho", imageBrightness, signedDvdPercent(imageBrightness), -100f..100f) { imageBrightness = it }
-                DvdAdjustmentSlider("Nitidez • Unsharp", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f) { imageSharpness = it }
+                DvdAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = dvdImageFiltersAllowed) { imageSaturation = it }
+                DvdAdjustmentSlider("Contraste", imageContrast, signedDvdPercent(imageContrast), -100f..100f, enabled = dvdImageFiltersAllowed) { imageContrast = it }
+                DvdAdjustmentSlider("Brilho", imageBrightness, signedDvdPercent(imageBrightness), -100f..100f, enabled = dvdImageFiltersAllowed) { imageBrightness = it }
+                DvdAdjustmentSlider("Nitidez • Unsharp", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { imageSharpness = it }
                 TextButton(onClick = {
                     upscaleFactor = 1; noiseReduction = 0f; deblocking = false
                     imageSaturation = 100f; imageContrast = 0f; imageBrightness = 0f; imageSharpness = 0f
@@ -993,8 +999,8 @@ private fun sha256File(file: File): String {
 private data class MpvTrackInfo(val id: Int, val label: String, val selected: Boolean)
 
 @Composable
-private fun FilterChoice(label: String, selected: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+private fun FilterChoice(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
         Text(if (selected) "✓ $label" else label,
             color = if (selected) Color(0xFF63E4F2) else Color.White, fontSize = 9.sp)
     }
@@ -1003,7 +1009,7 @@ private fun FilterChoice(label: String, selected: Boolean, onClick: () -> Unit) 
 @Composable
 private fun DvdAdjustmentSlider(
     label: String, value: Float, valueLabel: String,
-    range: ClosedFloatingPointRange<Float>, onValueChange: (Float) -> Unit
+    range: ClosedFloatingPointRange<Float>, enabled: Boolean = true, onValueChange: (Float) -> Unit
 ) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1012,7 +1018,7 @@ private fun DvdAdjustmentSlider(
             Text(valueLabel, color = Color(0xFF63E4F2), fontSize = 9.sp)
         }
         Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onValueChange,
-            valueRange = range, modifier = Modifier.fillMaxWidth().height(24.dp))
+            enabled = enabled, valueRange = range, modifier = Modifier.fillMaxWidth().height(24.dp))
     }
 }
 
