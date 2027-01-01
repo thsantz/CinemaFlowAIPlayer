@@ -528,7 +528,9 @@ internal fun MpvDvdCinemaPlayer(
         Box(
             Modifier.fillMaxSize().pointerInput(controls, loaded, dvdMenuActive, isoMode) {
                 detectTapGestures { offset ->
-                    controls = true
+                    // ISO touch is reserved for DVD menu navigation: do not reveal
+                    // the playback overlay on every tap. VOB keeps the tap-to-show behavior.
+                    if (!isoMode) controls = true
                     if (loaded && isoMode && dvdMenuActive) {
                         val x = (offset.x / size.width).coerceIn(0f, 1f)
                         val y = (offset.y / size.height).coerceIn(0f, 1f)
