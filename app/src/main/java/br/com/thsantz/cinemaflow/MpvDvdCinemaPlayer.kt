@@ -161,9 +161,15 @@ internal fun MpvDvdCinemaPlayer(
             else -> "SDR ou HDR não sinalizado"
         }
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
-        val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
+        val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) ||
+            transfer.contains("hlg", true) || codec.startsWith("dvhe", true) || codec.startsWith("dvh1", true)
         val knownSdrTransfer = listOf("bt.709", "bt709", "bt.1886", "bt1886", "bt.601", "bt601", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
-        dvdImageFiltersAllowed = lowResolution && knownSdrTransfer && !hdrDetected
+        // DVD-Video VOB/ISO is SDR by specification. Some MPEG-2 demuxers omit transfer metadata,
+        // so allow this narrowly-scoped SD DVD fallback while keeping unknown modern streams blocked.
+        val dvdSdrFallback = (isoMode || codec.contains("mpeg2", true)) &&
+            width in 1..720 && height in 1..576 &&
+            (transfer.isBlank() || transfer.equals("unknown", true) || transfer.equals("não identificada", true))
+        dvdImageFiltersAllowed = lowResolution && (knownSdrTransfer || dvdSdrFallback) && !hdrDetected
         videoInfoText = buildString {
             appendLine(if (isoMode) "DVD ISO / DISCO" else "VOB / ARQUIVO")
             appendLine("Título: $discTitle")
@@ -204,7 +210,12 @@ internal fun MpvDvdCinemaPlayer(
             codec.startsWith("dvhe", true) || codec.startsWith("dvh1", true)
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
         val knownSdr = listOf("bt.709", "bt709", "bt.1886", "bt1886", "bt.601", "bt601", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
-        dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr && codec.isNotBlank() && !codec.startsWith("dvhe", true) && !codec.startsWith("dvh1", true)
+        // DVD-Video VOB/ISO is SDR; tolerate absent transfer metadata only for SD MPEG-2/DVD sources.
+        val dvdSdrFallback = (isoMode || codec.contains("mpeg2", true)) &&
+            width in 1..720 && height in 1..576 &&
+            (transfer.isBlank() || transfer.equals("unknown", true))
+        dvdImageFiltersAllowed = lowResolution && (knownSdr || dvdSdrFallback) && !hdr &&
+            codec.isNotBlank() && !codec.startsWith("dvhe", true) && !codec.startsWith("dvh1", true)
         if (!dvdImageFiltersAllowed) {
             runCatching { mpv.command(arrayOf("vf", "clr", "")) }
             DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=1080p")
