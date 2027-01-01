@@ -506,13 +506,15 @@ private fun CinemaPlayer(
         val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
         videoWidth = width
         videoHeight = height
-        processingAllowed = width > 0 && height > 0 && !above1080p
+        // Keep image processing disabled until Media3 confirms SDR color metadata.
+        // Filters are reserved for low-resolution sources (up to 720p).
+        processingAllowed = false
         highResolutionProcessingBlocked = above1080p
         if (above1080p) interpolationEnabled = false
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; result=${if (processingAllowed) "sdr_filters_enabled_up_to_1080p" else "native_only_unknown_resolution"}; interpolationBlocked=$above1080p"
+            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=720p; interpolationBlocked=$above1080p"
         )
     }
 
@@ -563,7 +565,7 @@ private fun CinemaPlayer(
             "enabled=$motionAllowed; processingAllowed=$processingAllowed; hdrContent=$hdrContent; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
         )
     }
-    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
+    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, processingAllowed, highResolutionProcessingBlocked) {
         colorGradeEffect.update(
             imageSaturation, imageContrast, imageBrightness, imageShadows,
             bypass = !processingAllowed || highResolutionProcessingBlocked
@@ -693,7 +695,8 @@ private fun CinemaPlayer(
                 val shortEdge = minOf(width, height)
                 val blocked = longEdge > 1920 || shortEdge > 1080
                 highResolutionProcessingBlocked = blocked
-                processingAllowed = !blocked
+                // Actual image-filter permission is decided after HDR metadata below.
+                processingAllowed = false
                 if (blocked) interpolationEnabled = false
                 val signature = "${width}x$height"
                 if (signature != lastResolutionSignature) {
@@ -740,7 +743,15 @@ private fun CinemaPlayer(
                     audioCodec + channels + rate
                 } ?: "Áudio: faixa ainda não selecionada"
                 hdrContent = sourceHdr.contains("HDR", ignoreCase = true) || sourceHdr.contains("Dolby Vision", ignoreCase = true) || sourceHdr.startsWith("HLG")
-                DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled; interpolation=disabled; signal=$sourceHdr")
+                val width = video?.width ?: 0
+                val height = video?.height ?: 0
+                val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+                processingAllowed = lowResolution && !hdrContent
+                DiagnosticsLogger.record(
+                    "IMAGE_FILTER_POLICY",
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=720p; hdr=$hdrContent; reason=${if (hdrContent) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "low_resolution_SDR"}"
+                )
+                DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
