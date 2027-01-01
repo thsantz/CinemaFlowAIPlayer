@@ -158,7 +158,8 @@ internal fun MpvDvdCinemaPlayer(
         }
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
         val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
-        dvdImageFiltersAllowed = lowResolution && transfer.isNotBlank() && !hdrDetected
+        val knownSdrTransfer = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
+        dvdImageFiltersAllowed = lowResolution && knownSdrTransfer && !hdrDetected
         videoInfoText = buildString {
             appendLine(if (isoMode) "DVD ISO / DISCO" else "VOB / ARQUIVO")
             appendLine("Título: $discTitle")
@@ -193,11 +194,11 @@ internal fun MpvDvdCinemaPlayer(
         val transfer = mpv.getPropertyString("video-params/transfer").orEmpty()
         val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
-        val knownSdr = transfer.isNotBlank() && !hdr
-        dvdImageFiltersAllowed = lowResolution && knownSdr
+        val knownSdr = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
+        dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr
         if (!dvdImageFiltersAllowed) {
             runCatching { mpv.command(arrayOf("vf", "clr", "")) }
-            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_unknown"}; resolution=${width}x$height; transfer=$transfer; limit=720p")
+            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=720p")
             return
         }
         val filters = mutableListOf<String>()
