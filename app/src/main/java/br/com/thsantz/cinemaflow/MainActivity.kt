@@ -421,6 +421,7 @@ private fun CinemaPlayer(
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
     var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
+    var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
     var videoWidth by remember(uri) { mutableIntStateOf(0) }
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
     var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
@@ -430,6 +431,7 @@ private fun CinemaPlayer(
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
     var interpolationMenu by remember { mutableStateOf(false) }
     val colorGradeEffect = remember(uri) { ColorGradeEffect() }
+    val sharpnessEffect = remember(uri) { SharpnessEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
@@ -502,13 +504,13 @@ private fun CinemaPlayer(
         val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
         videoWidth = width
         videoHeight = height
-        processingAllowed = !above1080p
+        processingAllowed = width > 0 && height > 0
         highResolutionProcessingBlocked = above1080p
         if (above1080p) interpolationEnabled = false
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; result=${if (above1080p) "native_only_no_effect_graph" else "optional_processing_allowed"}; reason=${if (width <= 0 || height <= 0) "resolution_unknown_fail_closed" else if (above1080p) "above_1080p" else "at_or_below_1080p"}"
+            "resolution=${width}x${height}; result=${if (processingAllowed) "sdr_filters_allowed_hdr_passthrough" else "native_only_unknown_resolution"}; interpolationBlocked=$above1080p"
         )
     }
 
@@ -526,14 +528,13 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Only <=1080p sources with known dimensions get a GPU/effect pipeline.
-    // 1440p/4K/unknown sources use Media3's native decoder surface directly.
+    // Every known-resolution source can use SDR image filters; HDR effects return identity.
     val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed) {
         if (resolutionPreflightComplete && processingAllowed) {
             SmoothMotion.install(
                 player, context,
                 SmoothMotionConfig(enabled = false, maxFps = 90),
-                otherEffects = listOf(colorGradeEffect)
+                otherEffects = listOf(colorGradeEffect, sharpnessEffect)
             )
         } else null
     }
@@ -563,12 +564,16 @@ private fun CinemaPlayer(
     LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
         colorGradeEffect.update(
             imageSaturation, imageContrast, imageBrightness, imageShadows,
-            bypass = !processingAllowed || highResolutionProcessingBlocked
+            bypass = !processingAllowed
         )
         DiagnosticsLogger.record(
             "IMAGE_GRADE",
-            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypassAbove1080p=${!processingAllowed || highResolutionProcessingBlocked}"
+            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypassUnknownResolution=${!processingAllowed}"
         )
+    }
+    LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed) {
+        sharpnessEffect.amount = if (processingAllowed) imageSharpness / 100f else 0f
+        DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && imageSharpness > 0f}; hdrBypass=insideEffect")
     }
     LaunchedEffect(player) {
         while (true) {
@@ -669,14 +674,14 @@ private fun CinemaPlayer(
                 val longEdge = maxOf(width, height)
                 val shortEdge = minOf(width, height)
                 val blocked = longEdge > 1920 || shortEdge > 1080
-                highResolutionProcessingBlocked = blocked || !processingAllowed
+                highResolutionProcessingBlocked = blocked
                 if (blocked) interpolationEnabled = false
                 val signature = "${width}x$height"
                 if (signature != lastResolutionSignature) {
                     lastResolutionSignature = signature
                     DiagnosticsLogger.record(
                         "VIDEO_PROCESSING_POLICY",
-                        "resolution=$signature; threshold=1920x1080; allImageFilters=disabled; interpolation=${if (blocked) "disabled" else "user-controlled"}; nativeDecoderOutput=true"
+                        "resolution=$signature; sdrImageFilters=enabled; hdrImageFilters=identity; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
                     )
                 }
             }
@@ -1087,20 +1092,22 @@ private fun CinemaPlayer(
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (!processingAllowed || highResolutionProcessingBlocked) "Desativados: o vídeo usa a saída nativa, sem cadeia de efeitos."
-                        else "Controles opcionais para vídeos até 1080p. HDR/Dolby Vision permanece sem correção SDR.",
+                        if (!processingAllowed) "Aguardando resolução. SDR recebe os filtros; HDR/Dolby Vision permanece intocado."
+                        else "Filtros SDR disponíveis em qualquer resolução. HDR/Dolby Vision permanece sem alterações.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
-                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked) { imageShadows = it }
+                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed) { imageSaturation = it }
+                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = processingAllowed) { imageContrast = it }
+                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = processingAllowed) { imageBrightness = it }
+                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = processingAllowed) { imageShadows = it }
+                    ImageAdjustmentSlider("Nitidez • Unsharp Mask", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = processingAllowed) { imageSharpness = it }
                     TextButton(onClick = {
                         imageSaturation = 100f
                         imageContrast = 0f
                         imageBrightness = 0f
                         imageShadows = 0f
-                    }, enabled = processingAllowed && !highResolutionProcessingBlocked) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
+                        imageSharpness = 0f
+                    }, enabled = processingAllowed) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
