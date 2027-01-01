@@ -345,6 +345,85 @@ s = s.replace('''jni_func(void, nativeInit, jlong instance) {
     auto mpv_instance''',1)
 p.write_text(s)
 PY
+
+# Instrument the actual JNI method cache: the previous trace stopped here.
+JNI_UTILS="$LIBMPV_ANDROID/libmpv/src/main/cpp/jni_utils.cpp"
+JNI_UTILS_H="$LIBMPV_ANDROID/libmpv/src/main/cpp/jni_utils.h"
+python3 - "$JNI_MAIN" "$JNI_UTILS" "$JNI_UTILS_H" <<'PY'
+from pathlib import Path
+import sys
+main, utils, header = map(Path, sys.argv[1:])
+s = main.read_text().replace("static void mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step)", "void mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step)", 1)
+s = s.replace("init_methods_cache(env);", "init_methods_cache(env, instance->appCtx);", 1)
+main.write_text(s)
+
+h = header.read_text()
+h = h.replace("void init_methods_cache(JNIEnv *env);", "void init_methods_cache(JNIEnv *env, jobject appctx);\nvoid mpv_startup_trace(JNIEnv *env, jobject appctx, const char *step);", 1)
+header.write_text(h)
+
+s = utils.read_text()
+s = s.replace("void init_methods_cache(JNIEnv *env) {", """void init_methods_cache(JNIEnv *env, jobject appctx) {
+    mpv_startup_trace(env, appctx, "jni_cache_enter");""", 1)
+s = s.replace("""        auto find_and_ref = [&](const char* name) -> jclass {
+            jclass localClass = env->FindClass(name);
+            auto globalRef = reinterpret_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+            return globalRef;
+        };""", """        auto find_and_ref = [&](const char* name) -> jclass {
+            mpv_startup_trace(env, appctx, name);
+            jclass localClass = env->FindClass(name);
+            if (env->ExceptionCheck() || !localClass) {
+                mpv_startup_trace(env, appctx, "jni_find_class_failed");
+                return nullptr;
+            }
+            auto globalRef = reinterpret_cast<jclass>(env->NewGlobalRef(localClass));
+            env->DeleteLocalRef(localClass);
+            if (env->ExceptionCheck() || !globalRef) {
+                mpv_startup_trace(env, appctx, "jni_global_ref_failed");
+                return nullptr;
+            }
+            return globalRef;
+        };
+        auto get_method = [&](jclass cls, const char* name, const char* signature) -> jmethodID {
+            if (!cls || env->ExceptionCheck()) {
+                mpv_startup_trace(env, appctx, "jni_method_lookup_skipped");
+                return nullptr;
+            }
+            mpv_startup_trace(env, appctx, name);
+            jmethodID method = env->GetMethodID(cls, name, signature);
+            if (env->ExceptionCheck() || !method) {
+                mpv_startup_trace(env, appctx, "jni_method_lookup_failed");
+                return nullptr;
+            }
+            return method;
+        };""", 1)
+repls = {
+'env->GetMethodID(java_Integer, "<init>", "(I)V")':'get_method(java_Integer, "<init>", "(I)V")',
+'env->GetMethodID(java_Double, "<init>", "(D)V")':'get_method(java_Double, "<init>", "(D)V")',
+'env->GetMethodID(java_Boolean, "<init>", "(Z)V")':'get_method(java_Boolean, "<init>", "(Z)V")',
+'env->GetMethodID(mpv_MPVLib, "event", "(I)V")':'get_method(mpv_MPVLib, "event", "(I)V")',
+'env->GetMethodID(mpv_MPVLib, "eventEndFile", "(II)V")':'get_method(mpv_MPVLib, "eventEndFile", "(II)V")',
+'env->GetMethodID(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;)V")':'get_method(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;)V")',
+'env->GetMethodID(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;Z)V")':'get_method(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;Z)V")',
+'env->GetMethodID(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;J)V")':'get_method(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;J)V")',
+'env->GetMethodID(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;D)V")':'get_method(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;D)V")',
+'env->GetMethodID(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;Ljava/lang/String;)V")':'get_method(mpv_MPVLib, "eventProperty", "(Ljava/lang/String;Ljava/lang/String;)V")',
+'env->GetMethodID(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V")':'get_method(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V")',
+}
+for old, new in repls.items():
+    if old not in s: raise SystemExit("Missing JNI lookup: " + old)
+    s = s.replace(old, new, 1)
+s = s.replace("""        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V"); // logMessage(String, int, String)
+    });""", """        mpv_MPVLib_logMessage_SiS = get_method(mpv_MPVLib, "logMessage", "(Ljava/lang/String;ILjava/lang/String;)V"); // logMessage(String, int, String)
+        const bool complete = java_Integer && java_Integer_init && java_Double && java_Double_init &&
+            java_Boolean && java_Boolean_init && mpv_MPVLib && mpv_MPVLib_event &&
+            mpv_MPVLib_eventEndFile && mpv_MPVLib_eventProperty_S && mpv_MPVLib_eventProperty_Sb &&
+            mpv_MPVLib_eventProperty_Sl && mpv_MPVLib_eventProperty_Sd &&
+            mpv_MPVLib_eventProperty_SS && mpv_MPVLib_logMessage_SiS;
+        mpv_startup_trace(env, appctx, complete ? "jni_cache_complete" : "jni_cache_incomplete");
+    });""", 1)
+utils.write_text(s)
+PY
 mkdir -p "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a"
 cp -f "$BUILT_LIBMPV" "$LIBMPV_ANDROID/libmpv/src/main/jniLibs/arm64-v8a/libmpv.so"
 mkdir -p "$LIBMPV_ANDROID/buildscripts/prefix/arm64-v8a"
