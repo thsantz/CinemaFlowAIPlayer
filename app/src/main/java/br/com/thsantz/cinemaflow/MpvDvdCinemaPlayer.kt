@@ -207,7 +207,7 @@ internal fun MpvDvdCinemaPlayer(
         dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr && codec.isNotBlank() && !codec.startsWith("dvhe", true) && !codec.startsWith("dvh1", true)
         if (!dvdImageFiltersAllowed) {
             runCatching { mpv.command(arrayOf("vf", "clr", "")) }
-            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=720p")
+            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=1080p")
             return
         }
         val filters = mutableListOf<String>()
