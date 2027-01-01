@@ -145,8 +145,10 @@ internal fun MpvDvdCinemaPlayer(
         val sampleRate = mpv.getPropertyInt("audio-params/samplerate")?.toString() ?: "?"
         val audioBitrate = bitrate("audio-bitrate")
         val currentChapter = (mpv.getPropertyInt("chapter") ?: -1) + 1
-        val chapterCount = mpv.getPropertyInt("chapters") ?: 0
+        val chapterCount = mpv.getPropertyInt("chapter-list/count") ?: mpv.getPropertyInt("chapters") ?: 0
         val chapterTitle = prop("chapter-metadata/title")
+        val currentDvdTitle = (mpv.getPropertyInt("current-edition") ?: mpv.getPropertyInt("edition") ?: -1) + 1
+        val dvdTitleCount = mpv.getPropertyInt("editions") ?: 0
         val discTitle = prop("media-title") ?: prop("filename") ?: if (isoMode) "DVD ISO" else "Arquivo VOB"
         val hdr = when {
             transfer.contains("pq", true) || transfer.contains("2084", true) -> "HDR10/PQ"
@@ -156,6 +158,7 @@ internal fun MpvDvdCinemaPlayer(
         videoInfoText = buildString {
             appendLine(if (isoMode) "DVD ISO / DISCO" else "VOB / ARQUIVO")
             appendLine("Título: $discTitle")
+            if (isoMode && currentDvdTitle > 0) appendLine("Título DVD: $currentDvdTitle" + if (dvdTitleCount > 0) " / $dvdTitleCount" else "")
             if (chapterCount > 0) appendLine("Capítulo: $currentChapter / $chapterCount" + (chapterTitle?.let { " • $it" } ?: ""))
             else if (currentChapter > 0) appendLine("Capítulo: $currentChapter")
             appendLine("Posição: ${formatDvdTime(position)} / ${formatDvdTime(duration)}")
@@ -211,7 +214,10 @@ internal fun MpvDvdCinemaPlayer(
 
     LaunchedEffect(engine, loaded, upscaleFactor, noiseReduction, deblocking, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
         val mpv = engine
-        if (loaded && mpv != null) applyDvdImageFilters(mpv)
+        if (loaded && mpv != null) {
+            delay(180)
+            applyDvdImageFilters(mpv)
+        }
     }
 
     LaunchedEffect(engine, loaded) {
