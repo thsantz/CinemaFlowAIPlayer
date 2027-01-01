@@ -84,6 +84,10 @@ internal fun MpvDvdCinemaPlayer(
     var upscaleFactor by remember(uri) { mutableIntStateOf(1) }
     var noiseReduction by remember(uri) { mutableFloatStateOf(0f) }
     var deblocking by remember(uri) { mutableStateOf(false) }
+    var deblockingIntensity by remember(uri) { mutableFloatStateOf(50f) }
+    var dvdInterpolationEnabled by remember(uri) { mutableStateOf(false) }
+    var dvdInterpolationTargetFps by remember(uri) { mutableIntStateOf(90) }
+    var dvdInterpolationMenu by remember { mutableStateOf(false) }
     var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
     var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
     var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
@@ -156,7 +160,7 @@ internal fun MpvDvdCinemaPlayer(
             transfer.contains("hlg", true) -> "HLG"
             else -> "SDR ou HDR não sinalizado"
         }
-        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
         val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
         val knownSdrTransfer = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
         dvdImageFiltersAllowed = lowResolution && knownSdrTransfer && !hdrDetected
@@ -184,7 +188,10 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("FAIXAS")
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
             appendLine("Bitrates atualizados a cada segundo pelo demuxer")
-            appendLine("Filtros de imagem: somente SDR até 720p")
+            appendLine("FILTROS DE IMAGEM: " + if (dvdImageFiltersAllowed) "CONFIGURÁVEIS • SDR até 1080p" else "BLOQUEADOS • HDR, metadados desconhecidos ou acima de 1080p")
+            appendLine("Upscale Lanczos: ${upscaleFactor}× • Redução de ruído: ${noiseReduction.toInt()}% • Deblocking: ${if (deblocking) "${deblockingIntensity.toInt()}%" else "desativado"}")
+            appendLine("Saturação: ${imageSaturation.toInt()}% • Contraste: ${signedDvdPercent(imageContrast)} • Brilho: ${signedDvdPercent(imageBrightness)} • Unsharp: ${imageSharpness.toInt()}%")
+            appendLine("Interpolação: ${if (dvdInterpolationEnabled) "solicitada • alvo ${dvdInterpolationTargetFps} FPS" else "desativada"}")
         }
     }
 
@@ -193,7 +200,7 @@ internal fun MpvDvdCinemaPlayer(
         val height = mpv.getPropertyInt("video-params/h") ?: 0
         val transfer = mpv.getPropertyString("video-params/transfer").orEmpty()
         val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
-        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
         val knownSdr = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
         dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr
         if (!dvdImageFiltersAllowed) {
@@ -207,7 +214,10 @@ internal fun MpvDvdCinemaPlayer(
             val amount = (noiseReduction / 20f).coerceIn(0.1f, 4f)
             filters += "hqdn3d=$amount:$amount:${amount * 2f}:${amount * 2f}"
         }
-        if (deblocking) filters += "deblock"
+        if (deblocking && deblockingIntensity > 0f) {
+            val strength = (deblockingIntensity / 100f).coerceIn(0.05f, 1f)
+            filters += "deblock=filter=${if (strength >= 0.5f) "strong" else "weak"}:block=8:alpha=$strength:beta=$strength"
+        }
         val contrast = (1f + imageContrast / 100f).coerceIn(0f, 2f)
         val brightness = (imageBrightness / 100f).coerceIn(-1f, 1f)
         val saturation = (imageSaturation / 100f).coerceIn(0f, 2f)
@@ -220,11 +230,24 @@ internal fun MpvDvdCinemaPlayer(
         DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; denoise=$noiseReduction; deblock=$deblocking; saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; sharpness=$imageSharpness; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
     }
 
-    LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, noiseReduction, deblocking, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
+    LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, noiseReduction, deblocking, deblockingIntensity, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
         val mpv = engine
         if (loaded && mpv != null) {
             delay(180)
             applyDvdImageFilters(mpv)
+        }
+    }
+
+    LaunchedEffect(engine, loaded, dvdInterpolationEnabled, dvdInterpolationTargetFps) {
+        engine?.let { mpv ->
+            val canInterpolate = dvdInterpolationEnabled && dvdImageFiltersAllowed
+            runCatching {
+                mpv.setPropertyString("video-sync", if (canInterpolate) "display-resample" else "audio")
+                mpv.setPropertyString("interpolation", if (canInterpolate) "yes" else "no")
+                mpv.setPropertyString("tscale", "oversample")
+                mpv.setPropertyString("display-fps-override", if (canInterpolate) dvdInterpolationTargetFps.toString() else "0")
+            }.onFailure { DiagnosticsLogger.record("DVD_INTERPOLATION_ERROR", it.message ?: "MPV interpolation setting failed") }
+            DiagnosticsLogger.record("DVD_INTERPOLATION", "requested=$dvdInterpolationEnabled; allowed=$canInterpolate; targetFps=$dvdInterpolationTargetFps; backend=mpv; mode=display-resample")
         }
     }
 
@@ -515,6 +538,8 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("demuxer-max-bytes", "32MiB")
                         mpv.setOptionString("demuxer-max-back-bytes", "8MiB")
                         mpv.setOptionString("video-sync", "audio")
+                         mpv.setOptionString("interpolation", "no")
+                         mpv.setOptionString("tscale", "oversample")
                         mpv.setOptionString("framedrop", "vo")
                         mpv.addLogObserver(logObserver)
                         val logRequest = mpv.requestLogMessages("debug")
@@ -928,7 +953,7 @@ internal fun MpvDvdCinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showImageSettings = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
-                Text("Upscale Lanczos (não é super-resolução por IA). Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos.",
+                Text("Upscale Lanczos (não é super-resolução por IA). Filtros disponíveis para qualquer formato SDR até 1920×1080; HDR/Dolby Vision e resoluções maiores permanecem intactos.",
                     color = Color(0xFF9BAAC2), fontSize = 8.sp, lineHeight = 11.sp)
                 Text(if (dvdImageFiltersAllowed) "Filtros liberados • SDR baixa resolução" else "Filtros bloqueados • este vídeo será reproduzido sem alterações",
                     color = if (dvdImageFiltersAllowed) Color(0xFF63E4F2) else Color(0xFFFFB86B), fontSize = 8.sp)
@@ -937,18 +962,32 @@ internal fun MpvDvdCinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     listOf(1, 2, 3).forEach { factor -> FilterChoice("$factor×", upscaleFactor == factor, enabled = dvdImageFiltersAllowed) { upscaleFactor = factor } }
                 }
-                DvdAdjustmentSlider("Redução de ruído", noiseReduction, "${noiseReduction.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { noiseReduction = it }
+                DvdAdjustmentSlider("Redução de ruído • HQDN3D", noiseReduction, "${noiseReduction.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { noiseReduction = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = deblocking, onCheckedChange = { deblocking = it }, enabled = dvdImageFiltersAllowed, modifier = Modifier.size(32.dp))
                     Text("Deblocking MPEG", color = Color.White, fontSize = 9.sp)
                 }
+                DvdAdjustmentSlider("Intensidade de deblocking", deblockingIntensity, "${deblockingIntensity.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed && deblocking) { deblockingIntensity = it }
                 DvdAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = dvdImageFiltersAllowed) { imageSaturation = it }
                 DvdAdjustmentSlider("Contraste", imageContrast, signedDvdPercent(imageContrast), -100f..100f, enabled = dvdImageFiltersAllowed) { imageContrast = it }
                 DvdAdjustmentSlider("Brilho", imageBrightness, signedDvdPercent(imageBrightness), -100f..100f, enabled = dvdImageFiltersAllowed) { imageBrightness = it }
                 DvdAdjustmentSlider("Nitidez • Unsharp", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { imageSharpness = it }
+                Text("INTERPOLAÇÃO DE QUADROS • DVD/ISO", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = dvdInterpolationEnabled, onCheckedChange = { dvdInterpolationEnabled = it }, enabled = dvdImageFiltersAllowed, modifier = Modifier.size(32.dp))
+                    Text("Ativar interpolação", color = Color.White, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                    Box {
+                        TextButton(onClick = { dvdInterpolationMenu = true }, enabled = dvdImageFiltersAllowed) { Text("$dvdInterpolationTargetFps FPS", color = Color(0xFF63E4F2), fontSize = 9.sp) }
+                        DropdownMenu(expanded = dvdInterpolationMenu, onDismissRequest = { dvdInterpolationMenu = false }) {
+                            listOf(48, 60, 90).forEach { fps -> DropdownMenuItem(text = { Text("$fps FPS") }, onClick = { dvdInterpolationTargetFps = fps; dvdInterpolationMenu = false }) }
+                        }
+                    }
+                }
+                Text("MPV usa sincronização com a tela e reamostragem temporal; a cadência real depende da taxa de atualização disponível no aparelho.", color = Color(0xFF9BAAC2), fontSize = 8.sp, lineHeight = 11.sp)
                 TextButton(onClick = {
-                    upscaleFactor = 1; noiseReduction = 0f; deblocking = false
+                    upscaleFactor = 1; noiseReduction = 0f; deblocking = false; deblockingIntensity = 50f
                     imageSaturation = 100f; imageContrast = 0f; imageBrightness = 0f; imageSharpness = 0f
+                    dvdInterpolationEnabled = false; dvdInterpolationTargetFps = 90
                 }) { Text("RESTAURAR PADRÕES", color = Color(0xFF63E4F2), fontSize = 8.sp) }
             }
         }
