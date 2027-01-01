@@ -1120,7 +1120,7 @@ private fun CinemaPlayer(
                     Text(
                         when {
                             !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
-                            !processingAllowed || highResolutionProcessingBlocked -> if (videoWidth > 0 && videoHeight > 0) "Vídeo ${videoWidth}×${videoHeight}: acima de 1080p. Reprodução nativa, sem filtros." else "Resolução não identificada: filtros desligados por segurança."
+                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis somente para SDR de baixa resolução (até 720p). Reprodução nativa."
                             else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
