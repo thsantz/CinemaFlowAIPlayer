@@ -156,6 +156,9 @@ internal fun MpvDvdCinemaPlayer(
             transfer.contains("hlg", true) -> "HLG"
             else -> "SDR ou HDR não sinalizado"
         }
+        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+        val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
+        dvdImageFiltersAllowed = lowResolution && transfer.isNotBlank() && !hdrDetected
         videoInfoText = buildString {
             appendLine(if (isoMode) "DVD ISO / DISCO" else "VOB / ARQUIVO")
             appendLine("Título: $discTitle")
@@ -216,7 +219,7 @@ internal fun MpvDvdCinemaPlayer(
         DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; denoise=$noiseReduction; deblock=$deblocking; saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; sharpness=$imageSharpness; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
     }
 
-    LaunchedEffect(engine, loaded, upscaleFactor, noiseReduction, deblocking, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
+    LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, noiseReduction, deblocking, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
         val mpv = engine
         if (loaded && mpv != null) {
             delay(180)
