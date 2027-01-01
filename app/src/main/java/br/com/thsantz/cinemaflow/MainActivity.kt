@@ -571,7 +571,7 @@ private fun CinemaPlayer(
             "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypass=${!processingAllowed || highResolutionProcessingBlocked}; blockedAbove1080p=$highResolutionProcessingBlocked"
         )
     }
-    LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed) {
+    LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed, highResolutionProcessingBlocked) {
         sharpnessEffect.amount = if (processingAllowed && !highResolutionProcessingBlocked) imageSharpness / 100f else 0f
         DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && !highResolutionProcessingBlocked && imageSharpness > 0f}; resolutionBlocked=$highResolutionProcessingBlocked; hdrBypass=insideEffect")
     }
@@ -675,6 +675,7 @@ private fun CinemaPlayer(
                 val shortEdge = minOf(width, height)
                 val blocked = longEdge > 1920 || shortEdge > 1080
                 highResolutionProcessingBlocked = blocked
+                processingAllowed = !blocked
                 if (blocked) interpolationEnabled = false
                 val signature = "${width}x$height"
                 if (signature != lastResolutionSignature) {
