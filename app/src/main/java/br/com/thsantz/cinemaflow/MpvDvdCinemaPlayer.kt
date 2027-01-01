@@ -80,6 +80,15 @@ internal fun MpvDvdCinemaPlayer(
     var dvdMenuActive by remember(uri) { mutableStateOf(false) }
     var showVideoInfo by remember(uri) { mutableStateOf(false) }
     var videoInfoText by remember(uri) { mutableStateOf("Aguardando informações do vídeo…") }
+    var showImageSettings by remember { mutableStateOf(false) }
+    var upscaleFactor by remember(uri) { mutableIntStateOf(1) }
+    var noiseReduction by remember(uri) { mutableFloatStateOf(0f) }
+    var deblocking by remember(uri) { mutableStateOf(false) }
+    var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
+    var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
+    var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
+    var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
+    var dvdImageFiltersAllowed by remember(uri) { mutableStateOf(false) }
     var lastFpsDiagnosticAt by remember(uri) { mutableLongStateOf(0L) }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
     var subtitleTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -116,6 +125,12 @@ internal fun MpvDvdCinemaPlayer(
 
     fun refreshVideoInfo(mpv: MPVLib) {
         fun prop(name: String) = mpv.getPropertyString(name)?.takeIf { it.isNotBlank() }
+        fun bitrate(name: String): String {
+            val value = mpv.getPropertyDouble(name) ?: return "não informado"
+            if (!value.isFinite() || value <= 0.0) return "não informado"
+            return if (value >= 1_000_000.0) String.format(Locale.ROOT, "%.2f Mb/s", value / 1_000_000.0)
+                else String.format(Locale.ROOT, "%.0f kb/s", value / 1_000.0)
+        }
         val width = mpv.getPropertyInt("video-params/w") ?: 0
         val height = mpv.getPropertyInt("video-params/h") ?: 0
         val vfFps = mpv.getPropertyDouble("estimated-vf-fps")
@@ -124,28 +139,99 @@ internal fun MpvDvdCinemaPlayer(
         val codec = prop("video-codec") ?: "não identificado"
         val transfer = prop("video-params/transfer") ?: "não identificada"
         val primaries = prop("video-params/primaries") ?: "não identificado"
+        val pixelFormat = prop("video-params/pixelformat") ?: "não identificado"
+        val videoBitrate = bitrate("video-bitrate")
         val audioCodec = prop("audio-codec") ?: "não identificado"
         val channels = mpv.getPropertyInt("audio-params/channel-count")?.toString() ?: "?"
         val sampleRate = mpv.getPropertyInt("audio-params/samplerate")?.toString() ?: "?"
+        val audioBitrate = bitrate("audio-bitrate")
+        val currentChapter = (mpv.getPropertyInt("chapter") ?: -1) + 1
+        val chapterCount = mpv.getPropertyInt("chapter-list/count") ?: mpv.getPropertyInt("chapters") ?: 0
+        val chapterTitle = prop("chapter-metadata/title")
+        val currentDvdTitle = (mpv.getPropertyInt("current-edition") ?: mpv.getPropertyInt("edition") ?: -1) + 1
+        val dvdTitleCount = mpv.getPropertyInt("editions") ?: 0
+        val discTitle = prop("media-title") ?: prop("filename") ?: if (isoMode) "DVD ISO" else "Arquivo VOB"
         val hdr = when {
             transfer.contains("pq", true) || transfer.contains("2084", true) -> "HDR10/PQ"
             transfer.contains("hlg", true) -> "HLG"
             else -> "SDR ou HDR não sinalizado"
         }
+        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+        val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
+        val knownSdrTransfer = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
+        dvdImageFiltersAllowed = lowResolution && knownSdrTransfer && !hdrDetected
         videoInfoText = buildString {
+            appendLine(if (isoMode) "DVD ISO / DISCO" else "VOB / ARQUIVO")
+            appendLine("Título: $discTitle")
+            if (isoMode && currentDvdTitle > 0) appendLine("Título DVD: $currentDvdTitle" + if (dvdTitleCount > 0) " / $dvdTitleCount" else "")
+            if (chapterCount > 0) appendLine("Capítulo: $currentChapter / $chapterCount" + (chapterTitle?.let { " • $it" } ?: ""))
+            else if (currentChapter > 0) appendLine("Capítulo: $currentChapter")
+            appendLine("Posição: ${formatDvdTime(position)} / ${formatDvdTime(duration)}")
+            appendLine()
             appendLine("VÍDEO")
             appendLine("Resolução: ${if (width > 0 && height > 0) "$width × $height" else "não identificada"}")
-            appendLine("Codec: $codec • FPS: $fps")
+            appendLine("Codec: $codec • FPS saída: $fps")
+            appendLine("Bitrate vídeo: $videoBitrate")
+            appendLine("Pixel format: $pixelFormat")
             appendLine("HDR: $hdr • Transferência: $transfer")
             appendLine("Primárias: $primaries")
             appendLine()
             appendLine("ÁUDIO ATIVO")
             appendLine("Codec: $audioCodec")
+            appendLine("Bitrate áudio: $audioBitrate")
             appendLine("Canais: $channels • Amostragem: $sampleRate Hz")
-            appendLine()
             appendLine()
             appendLine("FAIXAS")
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
+            appendLine("Bitrates atualizados a cada segundo pelo demuxer")
+            appendLine("Filtros de imagem: somente SDR até 720p")
+        }
+    }
+
+    fun applyDvdImageFilters(mpv: MPVLib) {
+        val width = mpv.getPropertyInt("video-params/w") ?: 0
+        val height = mpv.getPropertyInt("video-params/h") ?: 0
+        val transfer = mpv.getPropertyString("video-params/transfer").orEmpty()
+        val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true)
+        val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+        val knownSdr = listOf("bt.709", "bt709", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
+        dvdImageFiltersAllowed = lowResolution && knownSdr && !hdr
+        if (!dvdImageFiltersAllowed) {
+            runCatching { mpv.command(arrayOf("vf", "clr", "")) }
+            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=720p")
+            return
+        }
+        val filters = mutableListOf<String>()
+        if (upscaleFactor > 1) filters += "scale=iw*$upscaleFactor:ih*$upscaleFactor:flags=lanczos"
+        if (noiseReduction > 0f) {
+            val amount = (noiseReduction / 20f).coerceIn(0.1f, 4f)
+            filters += "hqdn3d=$amount:$amount:${amount * 2f}:${amount * 2f}"
+        }
+        if (deblocking) filters += "deblock"
+        val contrast = (1f + imageContrast / 100f).coerceIn(0f, 2f)
+        val brightness = (imageBrightness / 100f).coerceIn(-1f, 1f)
+        val saturation = (imageSaturation / 100f).coerceIn(0f, 2f)
+        if (contrast != 1f || brightness != 0f || saturation != 1f) {
+            filters += "eq=contrast=$contrast:brightness=$brightness:saturation=$saturation"
+        }
+        if (imageSharpness > 0f) filters += "unsharp=5:5:${(imageSharpness / 50f).coerceIn(0.05f, 2f)}:5:5:0.0"
+        val result = if (filters.isEmpty()) runCatching { mpv.command(arrayOf("vf", "clr", "")) }
+            else runCatching { mpv.command(arrayOf("vf", "set", "lavfi=[${filters.joinToString(",")}]")) }
+        DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; denoise=$noiseReduction; deblock=$deblocking; saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; sharpness=$imageSharpness; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
+    }
+
+    LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, noiseReduction, deblocking, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
+        val mpv = engine
+        if (loaded && mpv != null) {
+            delay(180)
+            applyDvdImageFilters(mpv)
+        }
+    }
+
+    LaunchedEffect(engine, loaded) {
+        while (loaded) {
+            engine?.let(::refreshVideoInfo)
+            delay(1_000)
         }
     }
 
@@ -333,8 +419,14 @@ internal fun MpvDvdCinemaPlayer(
                         } }
                     }
                 }
-                override fun eventProperty(property: String, value: Long) {}
-                override fun eventProperty(property: String, value: String) {}
+                override fun eventProperty(property: String, value: Long) {
+                    if (property == "chapter") main.post { engine?.let(::refreshVideoInfo) }
+                }
+                override fun eventProperty(property: String, value: String) {
+                    if (property == "chapter-metadata/title" || property == "media-title") {
+                        main.post { engine?.let(::refreshVideoInfo) }
+                    }
+                }
                 override fun eventProperty(property: String, value: Double) {
                     main.post {
                         when (property) {
@@ -449,6 +541,11 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                         mpv.observeProperty("disc-menu-active", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                         mpv.observeProperty("estimated-vf-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                        mpv.observeProperty("video-bitrate", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                        mpv.observeProperty("audio-bitrate", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                        mpv.observeProperty("chapter", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+                        mpv.observeProperty("chapter-metadata/title", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+                        mpv.observeProperty("media-title", MPVLib.MpvFormat.MPV_FORMAT_STRING)
                         DiagnosticsLogger.record("MPV_BOOT_STEP", "step=attach_surface_begin; valid=${holder.surface.isValid}")
                         mpv.attachSurface(holder.surface)
                         DiagnosticsLogger.record("MPV_BOOT_STEP", "step=attach_surface_complete")
@@ -644,6 +741,11 @@ internal fun MpvDvdCinemaPlayer(
                             Text("INFO", color = if (showVideoInfo) Color(0xFF63E4F2) else Color.White,
                                 fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
+                        TextButton(onClick = { showImageSettings = !showImageSettings },
+                            enabled = loaded, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                            Text("IMAGEM", color = if (showImageSettings) Color(0xFF63E4F2) else Color.White,
+                                fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
                         IconButton(
                         onClick = {
                         val frameFile = File(context.cacheDir, "cinemaflow-frame-${System.currentTimeMillis()}.png")
@@ -676,7 +778,7 @@ internal fun MpvDvdCinemaPlayer(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     }
                 }
-                if (isoMode) {
+                if (isoMode || (engine?.getPropertyInt("chapters") ?: 0) > 1) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
@@ -792,17 +894,62 @@ internal fun MpvDvdCinemaPlayer(
                             Text(aspectLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                         DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
-                            listOf("ORIGINAL" to "-1", "4:3" to "4:3", "16:9" to "16:9").forEach { (label, value) ->
+                            listOf("ORIGINAL" to "-1", "4:3" to "4:3", "16:9" to "16:9", "PAN & SCAN 16:9" to "panscan").forEach { (label, value) ->
                                 DropdownMenuItem(text = { Text(label) }, onClick = {
-                                    engine?.setPropertyString("video-aspect-override", value)
+                                    if (value == "panscan") {
+                                        engine?.setPropertyString("video-aspect-override", "-1")
+                                        engine?.setPropertyString("panscan", "1")
+                                    } else {
+                                        engine?.setPropertyString("panscan", "0")
+                                        engine?.setPropertyString("video-aspect-override", value)
+                                    }
                                     aspectLabel = "TELA: " + label
                                     aspectMenu = false
+                                    DiagnosticsLogger.record("DVD_ASPECT_MODE", "mode=$label; panscan=${value == "panscan"}")
                                 })
                             }
                         }
                     }
                     Spacer(Modifier.weight(1f))
                 }
+            }
+        }
+        if (showImageSettings && loaded) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)
+                    .widthIn(max = 360.dp).fillMaxWidth(0.58f)
+                    .heightIn(max = 520.dp)
+                    .background(Color(0xF2101722), RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState()).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("AJUSTES DE IMAGEM • DVD SDR", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showImageSettings = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
+                }
+                Text("Upscale Lanczos (não é super-resolução por IA). Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos.",
+                    color = Color(0xFF9BAAC2), fontSize = 8.sp, lineHeight = 11.sp)
+                Text(if (dvdImageFiltersAllowed) "Filtros liberados • SDR baixa resolução" else "Filtros bloqueados • este vídeo será reproduzido sem alterações",
+                    color = if (dvdImageFiltersAllowed) Color(0xFF63E4F2) else Color(0xFFFFB86B), fontSize = 8.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("UPSCALE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    listOf(1, 2, 3).forEach { factor -> FilterChoice("$factor×", upscaleFactor == factor, enabled = dvdImageFiltersAllowed) { upscaleFactor = factor } }
+                }
+                DvdAdjustmentSlider("Redução de ruído", noiseReduction, "${noiseReduction.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { noiseReduction = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = deblocking, onCheckedChange = { deblocking = it }, enabled = dvdImageFiltersAllowed, modifier = Modifier.size(32.dp))
+                    Text("Deblocking MPEG", color = Color.White, fontSize = 9.sp)
+                }
+                DvdAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = dvdImageFiltersAllowed) { imageSaturation = it }
+                DvdAdjustmentSlider("Contraste", imageContrast, signedDvdPercent(imageContrast), -100f..100f, enabled = dvdImageFiltersAllowed) { imageContrast = it }
+                DvdAdjustmentSlider("Brilho", imageBrightness, signedDvdPercent(imageBrightness), -100f..100f, enabled = dvdImageFiltersAllowed) { imageBrightness = it }
+                DvdAdjustmentSlider("Nitidez • Unsharp", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { imageSharpness = it }
+                TextButton(onClick = {
+                    upscaleFactor = 1; noiseReduction = 0f; deblocking = false
+                    imageSaturation = 100f; imageContrast = 0f; imageBrightness = 0f; imageSharpness = 0f
+                }) { Text("RESTAURAR PADRÕES", color = Color(0xFF63E4F2), fontSize = 8.sp) }
             }
         }
         if (!controls && loaded) {
@@ -855,6 +1002,32 @@ private fun sha256File(file: File): String {
 
 private data class MpvTrackInfo(val id: Int, val label: String, val selected: Boolean)
 
+@Composable
+private fun FilterChoice(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+        Text(if (selected) "✓ $label" else label,
+            color = if (selected) Color(0xFF63E4F2) else Color.White, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun DvdAdjustmentSlider(
+    label: String, value: Float, valueLabel: String,
+    range: ClosedFloatingPointRange<Float>, enabled: Boolean = true, onValueChange: (Float) -> Unit
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color.White, fontSize = 9.sp)
+            Spacer(Modifier.weight(1f))
+            Text(valueLabel, color = Color(0xFF63E4F2), fontSize = 9.sp)
+        }
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onValueChange,
+            enabled = enabled, valueRange = range, modifier = Modifier.fillMaxWidth().height(24.dp))
+    }
+}
+
+private fun signedDvdPercent(value: Float): String =
+    (if (value > 0f) "+" else "") + value.toInt() + "%"
 
 /**
  * Replace MPV's live video-filter chain through the documented vf command.

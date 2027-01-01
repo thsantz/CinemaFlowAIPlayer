@@ -412,6 +412,7 @@ private fun CinemaPlayer(
     val audioCodecReport = remember(context) { AudioCodecCompatibility.scan() }
     var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var streamInfo by remember { mutableStateOf("Analisando fluxo de mídia…") }
+    var liveStatsText by remember(uri) { mutableStateOf("Aguardando bitrate do demuxer…") }
     val hdrDisplay = remember(context) { HdrDisplayCapabilities.read(context) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
@@ -505,13 +506,15 @@ private fun CinemaPlayer(
         val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
         videoWidth = width
         videoHeight = height
-        processingAllowed = width > 0 && height > 0 && !above1080p
+        // Keep image processing disabled until Media3 confirms SDR color metadata.
+        // Filters are reserved for low-resolution sources (up to 720p).
+        processingAllowed = false
         highResolutionProcessingBlocked = above1080p
         if (above1080p) interpolationEnabled = false
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; result=${if (processingAllowed) "sdr_filters_enabled_up_to_1080p" else "native_only_unknown_resolution"}; interpolationBlocked=$above1080p"
+            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=720p; interpolationBlocked=$above1080p"
         )
     }
 
@@ -529,7 +532,7 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Restore safe policy: image effects only for known sources up to 1080p; HDR is bypassed by each effect shader.
+    // Image effects stay bypassed until confirmed SDR metadata and a source up to 720p are available.
     val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
         if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
             SmoothMotion.install(
@@ -562,7 +565,7 @@ private fun CinemaPlayer(
             "enabled=$motionAllowed; processingAllowed=$processingAllowed; hdrContent=$hdrContent; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
         )
     }
-    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, highResolutionProcessingBlocked) {
+    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, processingAllowed, highResolutionProcessingBlocked) {
         colorGradeEffect.update(
             imageSaturation, imageContrast, imageBrightness, imageShadows,
             bypass = !processingAllowed || highResolutionProcessingBlocked
@@ -575,6 +578,22 @@ private fun CinemaPlayer(
     LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed, highResolutionProcessingBlocked) {
         sharpnessEffect.amount = if (processingAllowed && !highResolutionProcessingBlocked) imageSharpness / 100f else 0f
         DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && !highResolutionProcessingBlocked && imageSharpness > 0f}; resolutionBlocked=$highResolutionProcessingBlocked; hdrBypass=insideEffect")
+    }
+    LaunchedEffect(player) {
+        while (true) {
+            val video = player.videoFormat
+            val audio = player.audioFormat
+            fun kbps(value: Int?): String = if (value == null || value <= 0) "n/d" else "${value / 1000} kb/s"
+            liveStatsText = buildString {
+                append("Vídeo: ${kbps(video?.averageBitrate)}")
+                append(" • Áudio: ${kbps(audio?.averageBitrate)}")
+                append(" • FPS fonte: ${video?.frameRate?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "%.3f", it) } ?: "n/d"}")
+                append(" • Posição: ${formatPlaybackTime(player.currentPosition)}")
+                appendLine()
+                append("Bitrate = valor reportado pelo formato/demuxer; não é medição instantânea de rede.")
+            }
+            delay(1_000)
+        }
     }
     LaunchedEffect(player) {
         while (true) {
@@ -676,14 +695,15 @@ private fun CinemaPlayer(
                 val shortEdge = minOf(width, height)
                 val blocked = longEdge > 1920 || shortEdge > 1080
                 highResolutionProcessingBlocked = blocked
-                processingAllowed = !blocked
+                // Actual image-filter permission is decided after HDR metadata below.
+                processingAllowed = false
                 if (blocked) interpolationEnabled = false
                 val signature = "${width}x$height"
                 if (signature != lastResolutionSignature) {
                     lastResolutionSignature = signature
                     DiagnosticsLogger.record(
                         "VIDEO_PROCESSING_POLICY",
-                        "resolution=$signature; imageFilters=disabled_above_1080p_or_hdr; hdrImageFilters=identity; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
+                        "resolution=$signature; imageFilterLimit=720p_SDR_only; interpolation=${if (blocked) "disabled_above_1080p" else "user-controlled"}"
                     )
                 }
             }
@@ -723,7 +743,18 @@ private fun CinemaPlayer(
                     audioCodec + channels + rate
                 } ?: "Áudio: faixa ainda não selecionada"
                 hdrContent = sourceHdr.contains("HDR", ignoreCase = true) || sourceHdr.contains("Dolby Vision", ignoreCase = true) || sourceHdr.startsWith("HLG")
-                DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled; interpolation=disabled; signal=$sourceHdr")
+                val width = video?.width ?: 0
+                val height = video?.height ?: 0
+                val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1280 && minOf(width, height) <= 720
+                val sdrMetadataConfirmed = transfer != null &&
+                    transfer != C.COLOR_TRANSFER_ST2084 && transfer != C.COLOR_TRANSFER_HLG &&
+                    !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
+                processingAllowed = lowResolution && !hdrContent && sdrMetadataConfirmed
+                DiagnosticsLogger.record(
+                    "IMAGE_FILTER_POLICY",
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=720p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "low_resolution_SDR"}"
+                )
+                DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
@@ -960,7 +991,7 @@ private fun CinemaPlayer(
                         DropdownMenu(expanded = aspectMenu, onDismissRequest = { aspectMenu = false }) {
                             listOf(
                                 "Ajustar" to AspectRatioFrameLayout.RESIZE_MODE_FIT,
-                                "Preencher / cortar" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                "Pan & Scan 16:9 • cortar laterais" to AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
                                 "Esticar" to AspectRatioFrameLayout.RESIZE_MODE_FILL
                             ).forEach { (label, mode) ->
                                 DropdownMenuItem(
@@ -1017,7 +1048,8 @@ private fun CinemaPlayer(
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showMediaInfo = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
-                Text(buildDetailedMediaInfo(player, uri, mediaMimeType), color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
+                Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
+                    color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
 
@@ -1088,7 +1120,7 @@ private fun CinemaPlayer(
                     Text(
                         when {
                             !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
-                            !processingAllowed || highResolutionProcessingBlocked -> if (videoWidth > 0 && videoHeight > 0) "Vídeo ${videoWidth}×${videoHeight}: acima de 1080p. Reprodução nativa, sem filtros." else "Resolução não identificada: filtros desligados por segurança."
+                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis somente para SDR de baixa resolução (até 720p). Reprodução nativa."
                             else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
@@ -1098,8 +1130,8 @@ private fun CinemaPlayer(
                     Text(
                         if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
                         else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
-                        else if (!processingAllowed) "Filtros desativados acima de 1080p para preservar a imagem original."
-                        else "Filtros disponíveis para SDR até 1080p. HDR/Dolby Vision permanece intocado.",
+                        else if (!processingAllowed) "Filtros disponíveis somente para SDR até 720p; HDR e resoluções maiores permanecem intactos."
+                        else "Filtros disponíveis somente para SDR de baixa resolução até 720p. HDR/Dolby Vision permanece intocado.",
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
                     ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSaturation = it }
@@ -1242,7 +1274,7 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
                 if (video.frameRate > 0f) append(" • ${String.format(java.util.Locale.US, "%.3f", video.frameRate)} fps")
                 appendLine()
                 append("Codec/MIME: ${video.codecs ?: video.sampleMimeType ?: "não identificado"}")
-                if (video.averageBitrate > 0) append(" • ${video.averageBitrate / 1000} kb/s")
+                if (video.averageBitrate > 0) append(" • bitrate informado: ${video.averageBitrate / 1000} kb/s")
                 appendLine()
                 val color = video.colorInfo
                 val codecId = video.codecs?.lowercase(java.util.Locale.US).orEmpty()
@@ -1268,7 +1300,7 @@ private fun buildDetailedMediaInfo(player: Player, uri: Uri, sourceMime: String?
             buildString {
                 append(audio.codecs ?: audio.sampleMimeType ?: "codec não identificado")
                 append(" • ${audio.channelCount} canais • ${audio.sampleRate} Hz")
-                if (audio.averageBitrate > 0) append(" • ${audio.averageBitrate / 1000} kb/s")
+                if (audio.averageBitrate > 0) append(" • bitrate informado: ${audio.averageBitrate / 1000} kb/s")
                 append(" • ${audio.language ?: "idioma não informado"}")
             }
         } else "Nenhuma faixa ativa")
