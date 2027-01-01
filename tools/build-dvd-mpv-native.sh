@@ -373,12 +373,14 @@ s = s.replace("""        auto find_and_ref = [&](const char* name) -> jclass {
             mpv_startup_trace(env, appctx, name);
             jclass localClass = env->FindClass(name);
             if (env->ExceptionCheck() || !localClass) {
+                if (env->ExceptionCheck()) env->ExceptionClear();
                 mpv_startup_trace(env, appctx, "jni_find_class_failed");
                 return nullptr;
             }
             auto globalRef = reinterpret_cast<jclass>(env->NewGlobalRef(localClass));
             env->DeleteLocalRef(localClass);
             if (env->ExceptionCheck() || !globalRef) {
+                if (env->ExceptionCheck()) env->ExceptionClear();
                 mpv_startup_trace(env, appctx, "jni_global_ref_failed");
                 return nullptr;
             }
@@ -392,6 +394,7 @@ s = s.replace("""        auto find_and_ref = [&](const char* name) -> jclass {
             mpv_startup_trace(env, appctx, name);
             jmethodID method = env->GetMethodID(cls, name, signature);
             if (env->ExceptionCheck() || !method) {
+                if (env->ExceptionCheck()) env->ExceptionClear();
                 mpv_startup_trace(env, appctx, "jni_method_lookup_failed");
                 return nullptr;
             }
