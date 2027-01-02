@@ -766,15 +766,12 @@ private fun CinemaPlayer(
                     preflightColorTransfer == C.COLOR_TRANSFER_HLG
                 // Missing/UNSET transfer metadata is common on SDR AVC and HEVC.
                 // Treat it as SDR only when no stream/container HDR signal exists.
-                val metadataAllowsSdr = transfer == C.COLOR_TRANSFER_SDR ||
-                    containerTransferConfirmsSdr ||
-                    ((transfer == null || transfer == C.COLOR_TRANSFER_UNSET) &&
-                        !streamExplicitlyHdr && !containerExplicitlyHdr)
+                val metadataAllowsSdr = !streamExplicitlyHdr && !containerExplicitlyHdr
                 val sdrMetadataConfirmed = metadataAllowsSdr && !streamExplicitlyHdr && !containerExplicitlyHdr
                 processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; missingTransferFallback=$metadataAllowsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; nonHdrTransferFallback=$metadataAllowsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
