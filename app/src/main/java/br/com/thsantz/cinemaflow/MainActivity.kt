@@ -418,11 +418,6 @@ private fun CinemaPlayer(
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var stereoCompatibility by remember(uri) { mutableStateOf(true) }
     var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
-    var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
-    var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
-    var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
-    var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
-    var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
     var videoWidth by remember(uri) { mutableIntStateOf(0) }
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
     var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
@@ -435,8 +430,6 @@ private fun CinemaPlayer(
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
     var interpolationMenu by remember { mutableStateOf(false) }
-    val colorGradeEffect = remember(uri) { ColorGradeEffect() }
-    val sharpnessEffect = remember(uri) { SharpnessEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
@@ -546,15 +539,12 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // SmoothMotion must be installed before the player's first prepare().
-    // Keep the pipeline installed for the player's lifetime; runtime policy below
-    // controls enabled/maxFps, while the image effects themselves remain bypassed
-    // until confirmed SDR metadata and a source up to 1080p are available.
+    // SmoothMotion is the only optional video effect in Media3.
+    // No RGB/color transforms are attached; HDR remains on the native decoder/surface path.
     val smoothMotion = remember(player) {
         SmoothMotion.install(
             player, context,
-            SmoothMotionConfig(enabled = false, maxFps = 90),
-            otherEffects = listOf(colorGradeEffect, sharpnessEffect)
+            SmoothMotionConfig(enabled = false, maxFps = 90)
         )
     }
     LaunchedEffect(player, resolutionPreflightComplete) {
@@ -579,20 +569,6 @@ private fun CinemaPlayer(
             "INTERPOLATION_SETTING",
             "enabled=$motionAllowed; processingAllowed=$processingAllowed; hdrContent=$hdrContent; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
         )
-    }
-    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, processingAllowed, highResolutionProcessingBlocked) {
-        colorGradeEffect.update(
-            imageSaturation, imageContrast, imageBrightness, imageShadows,
-            bypass = !processingAllowed || highResolutionProcessingBlocked
-        )
-        DiagnosticsLogger.record(
-            "IMAGE_GRADE",
-            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypass=${!processingAllowed || highResolutionProcessingBlocked}; blockedAbove1080p=$highResolutionProcessingBlocked"
-        )
-    }
-    LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed, highResolutionProcessingBlocked) {
-        sharpnessEffect.amount = if (processingAllowed && !highResolutionProcessingBlocked) imageSharpness / 100f else 0f
-        DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && !highResolutionProcessingBlocked && imageSharpness > 0f}; resolutionBlocked=$highResolutionProcessingBlocked; hdrBypass=insideEffect")
     }
     LaunchedEffect(player) {
         while (true) {
@@ -1107,7 +1083,7 @@ private fun CinemaPlayer(
                 }
                 Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nFILTROS DE IMAGEM\n" +
                     "Estado: " + (if (processingAllowed && !hdrContent) "LIBERADOS • SDR até 1080p" else "BLOQUEADOS • HDR/metadados desconhecidos/resolução acima de 1080p") + "\n" +
-                    "Saturação: ${imageSaturation.toInt()}% • Contraste: ${signedPercent(imageContrast)} • Brilho: ${signedPercent(imageBrightness)} • Sombras: ${signedPercent(imageShadows)} • Nitidez/unsharp: ${imageSharpness.toInt()}%" +
+                    "Processamento de cor: original / sem filtros RGB" +
                     "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
                     color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
             }
@@ -1179,33 +1155,14 @@ private fun CinemaPlayer(
                     }
                     Text(
                         when {
-                            !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
-                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision permanece intacto."
-                            else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
+                            !resolutionPreflightComplete -> "Analisando o vídeo antes de liberar a interpolação."
+                            hdrContent -> "HDR/Dolby Vision: cores e reprodução originais, sem processamento de imagem."
+                            highResolutionProcessingBlocked -> "Interpolação indisponível acima de 1080p."
+                            !processingAllowed -> "Sinal SDR não confirmado; processamento permanece desligado por segurança."
+                            else -> "Somente interpolação opcional. O vídeo mantém as cores originais."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
-                    HorizontalDivider(color = Color(0x334D647E))
-                    Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
-                        else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
-                        else if (!processingAllowed) "Filtros disponíveis para SDR até 1920×1080; HDR e resoluções maiores permanecem intactos."
-                        else "Filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision permanece intocado.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
-                    )
-                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageShadows = it }
-                    ImageAdjustmentSlider("Nitidez • Unsharp Mask", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSharpness = it }
-                    TextButton(onClick = {
-                        imageSaturation = 100f
-                        imageContrast = 0f
-                        imageBrightness = 0f
-                        imageShadows = 0f
-                        imageSharpness = 0f
-                    }, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
