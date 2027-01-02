@@ -497,7 +497,7 @@ private fun CinemaPlayer(
                 val transfer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull() ?: -1
                 Triple(width, height, transfer)
             } catch (_: Exception) {
-                0 to 0
+                Triple(0, 0, -1)
             } finally {
                 try { retriever.release() } catch (_: Exception) { }
             }
