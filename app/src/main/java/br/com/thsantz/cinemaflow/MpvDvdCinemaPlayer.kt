@@ -144,7 +144,22 @@ internal fun MpvDvdCinemaPlayer(
         val codec = prop("video-codec") ?: "não identificado"
         val transfer = prop("video-params/transfer") ?: "não identificada"
         val primaries = prop("video-params/primaries") ?: "não identificado"
+        val matrix = prop("video-params/colormatrix") ?: "não identificada"
+        val levels = prop("video-params/levels") ?: "não identificada"
         val pixelFormat = prop("video-params/pixelformat") ?: "não identificado"
+        val matrixLabel = when (matrix.lowercase(Locale.ROOT)) {
+            "bt.601", "smpte170m", "smpte-170m", "bt470bg" -> "BT.601"
+            "bt.709" -> "BT.709"
+            "bt.2020-ncl", "bt.2020-cl", "bt2020nc", "bt2020c" -> "BT.2020"
+            "smpte240m" -> "SMPTE 240M"
+            "rgb" -> "RGB"
+            else -> matrix
+        }
+        val rangeLabel = when (levels.lowercase(Locale.ROOT)) {
+            "limited", "tv" -> "Limitada (TV)"
+            "full", "pc" -> "Completa (PC)"
+            else -> levels
+        }
         val videoBitrate = bitrate("video-bitrate")
         val audioCodec = prop("audio-codec") ?: "não identificado"
         val channels = mpv.getPropertyInt("audio-params/channel-count")?.toString() ?: "?"
@@ -184,8 +199,9 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("Codec: $codec • FPS saída: $fps")
             appendLine("Bitrate vídeo: $videoBitrate")
             appendLine("Pixel format: $pixelFormat")
-            appendLine("HDR: $hdr • Transferência: $transfer")
+            appendLine("Matriz: $matrixLabel • Faixa: $rangeLabel")
             appendLine("Primárias: $primaries")
+            appendLine("Transferência: $transfer • HDR: $hdr")
             appendLine()
             appendLine("ÁUDIO ATIVO")
             appendLine("Codec: $audioCodec")
