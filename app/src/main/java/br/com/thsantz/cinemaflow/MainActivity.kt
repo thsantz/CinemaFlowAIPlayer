@@ -532,15 +532,16 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Image effects stay bypassed until confirmed SDR metadata and a source up to 1080p are available.
-    val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
-        if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
-            SmoothMotion.install(
-                player, context,
-                SmoothMotionConfig(enabled = false, maxFps = 90),
-                otherEffects = listOf(colorGradeEffect, sharpnessEffect)
-            )
-        } else null
+    // SmoothMotion must be installed before the player's first prepare().
+    // Keep the pipeline installed for the player's lifetime; runtime policy below
+    // controls enabled/maxFps, while the image effects themselves remain bypassed
+    // until confirmed SDR metadata and a source up to 1080p are available.
+    val smoothMotion = remember(player) {
+        SmoothMotion.install(
+            player, context,
+            SmoothMotionConfig(enabled = false, maxFps = 90),
+            otherEffects = listOf(colorGradeEffect, sharpnessEffect)
+        )
     }
     LaunchedEffect(player, resolutionPreflightComplete) {
         if (!resolutionPreflightComplete) return@LaunchedEffect
