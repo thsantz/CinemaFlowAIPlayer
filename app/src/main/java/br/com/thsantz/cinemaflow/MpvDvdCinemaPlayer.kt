@@ -970,13 +970,13 @@ internal fun MpvDvdCinemaPlayer(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("AJUSTES DE IMAGEM • DVD SDR", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("UPSCALE E INTERPOLAÇÃO • DVD SDR", color = Color(0xFF63E4F2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showImageSettings = false }) { Text("FECHAR", color = Color.White, fontSize = 9.sp) }
                 }
-                Text("Upscale por reamostragem (não é super-resolução por IA). Mitchell oferece resultado mais suave; filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision e resoluções maiores permanecem intactos.",
+                Text("Upscale por reamostragem (não é super-resolução por IA). Mitchell oferece resultado mais suave. Somente upscale e interpolação ficam disponíveis; HDR/Dolby Vision e resoluções maiores permanecem intactos.",
                     color = Color(0xFF9BAAC2), fontSize = 8.sp, lineHeight = 11.sp)
-                Text(if (dvdImageFiltersAllowed) "Filtros liberados • SDR baixa resolução" else "Filtros bloqueados • este vídeo será reproduzido sem alterações",
+                Text(if (dvdImageFiltersAllowed) "Recursos liberados • SDR baixa resolução" else "Recursos bloqueados • este vídeo será reproduzido sem alterações",
                     color = if (dvdImageFiltersAllowed) Color(0xFF63E4F2) else Color(0xFFFFB86B), fontSize = 8.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("UPSCALE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
