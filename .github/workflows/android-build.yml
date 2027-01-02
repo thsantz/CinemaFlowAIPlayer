@@ -2,9 +2,9 @@ name: Android build
 
 on:
   push:
-    branches: [ main, feature/libvlc-audio-engine, feature/universal-player-no-interpolation ]
+    branches: [ main, feature/libvlc-audio-engine, feature/universal-player-no-interpolation, feature/filters-info-intensity-90fps-dvd, fix/smoothmotion-install-before-prepare ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, feature/filters-info-intensity-90fps-dvd ]
   workflow_dispatch:
 
 concurrency:

@@ -418,22 +418,18 @@ private fun CinemaPlayer(
     var aspectMode by remember(uri) { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var stereoCompatibility by remember(uri) { mutableStateOf(true) }
     var subtitlesDisabled by remember(uri) { mutableStateOf(false) }
-    var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
-    var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
-    var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
-    var imageShadows by remember(uri) { mutableFloatStateOf(0f) }
-    var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
     var videoWidth by remember(uri) { mutableIntStateOf(0) }
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
     var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
     var processingAllowed by remember(uri) { mutableStateOf(false) }
+    var preflightColorTransfer by remember(uri) { mutableIntStateOf(-1) }
+    var preflightColorStandard by remember(uri) { mutableIntStateOf(-1) }
+    var preflightColorRange by remember(uri) { mutableIntStateOf(-1) }
     var hdrContent by remember(uri) { mutableStateOf(false) }
     var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(true) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
     var interpolationTargetFps by remember(uri) { mutableIntStateOf(60) }
     var interpolationMenu by remember { mutableStateOf(false) }
-    val colorGradeEffect = remember(uri) { ColorGradeEffect() }
-    val sharpnessEffect = remember(uri) { SharpnessEffect() }
     var speedMenu by remember { mutableStateOf(false) }
     var subtitleMenu by remember { mutableStateOf(false) }
     var aspectMenu by remember { mutableStateOf(false) }
@@ -492,15 +488,26 @@ private fun CinemaPlayer(
                 retriever.setDataSource(context, uri)
                 val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                width to height
+                // Container metadata can confirm SDR when Media3's decoder omits colorInfo.
+                val transfer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull() ?: -1
+                val standard = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_STANDARD)?.toIntOrNull() ?: -1
+                } else -1
+                val range = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_RANGE)?.toIntOrNull() ?: -1
+                } else -1
+                intArrayOf(width, height, transfer, standard, range)
             } catch (_: Exception) {
-                0 to 0
+                intArrayOf(0, 0, -1, -1, -1)
             } finally {
                 try { retriever.release() } catch (_: Exception) { }
             }
         }
-        val width = dimensions.first
-        val height = dimensions.second
+        val width = dimensions[0]
+        val height = dimensions[1]
+        preflightColorTransfer = dimensions[2]
+        preflightColorStandard = dimensions[3]
+        preflightColorRange = dimensions[4]
         val longEdge = maxOf(width, height)
         val shortEdge = minOf(width, height)
         val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
@@ -514,7 +521,7 @@ private fun CinemaPlayer(
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
+            "resolution=${width}x${height}; containerColorTransfer=$preflightColorTransfer; containerColorStandard=$preflightColorStandard; containerColorRange=$preflightColorRange; result=waiting_for_stream_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
         )
     }
 
@@ -532,15 +539,13 @@ private fun CinemaPlayer(
         DiagnosticsLogger.record("MEDIA3_ENGINE", "ExoPlayer; decoderFallback=true; FFmpeg audio extension preferred; native HDR passthrough; audioFocus=managed")
         builtPlayer
     }
-    // Image effects stay bypassed until confirmed SDR metadata and a source up to 1080p are available.
-    val smoothMotion = remember(player, resolutionPreflightComplete, processingAllowed, hdrContent) {
-        if (resolutionPreflightComplete && processingAllowed && !hdrContent) {
-            SmoothMotion.install(
-                player, context,
-                SmoothMotionConfig(enabled = false, maxFps = 90),
-                otherEffects = listOf(colorGradeEffect, sharpnessEffect)
-            )
-        } else null
+    // SmoothMotion is the only optional video effect in Media3.
+    // No RGB/color transforms are attached; HDR remains on the native decoder/surface path.
+    val smoothMotion = remember(player) {
+        SmoothMotion.install(
+            player, context,
+            SmoothMotionConfig(enabled = false, maxFps = 90)
+        )
     }
     LaunchedEffect(player, resolutionPreflightComplete) {
         if (!resolutionPreflightComplete) return@LaunchedEffect
@@ -564,20 +569,6 @@ private fun CinemaPlayer(
             "INTERPOLATION_SETTING",
             "enabled=$motionAllowed; processingAllowed=$processingAllowed; hdrContent=$hdrContent; blockedAbove1080p=$highResolutionProcessingBlocked; resolution=${videoWidth}x${videoHeight}; requestedTargetFps=$interpolationTargetFps; engineTargetFps=$engineTargetFps; supported=${smoothMotion?.isSupported == true}"
         )
-    }
-    LaunchedEffect(colorGradeEffect, imageSaturation, imageContrast, imageBrightness, imageShadows, processingAllowed, highResolutionProcessingBlocked) {
-        colorGradeEffect.update(
-            imageSaturation, imageContrast, imageBrightness, imageShadows,
-            bypass = !processingAllowed || highResolutionProcessingBlocked
-        )
-        DiagnosticsLogger.record(
-            "IMAGE_GRADE",
-            "saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; shadows=$imageShadows; bypass=${!processingAllowed || highResolutionProcessingBlocked}; blockedAbove1080p=$highResolutionProcessingBlocked"
-        )
-    }
-    LaunchedEffect(sharpnessEffect, imageSharpness, processingAllowed, highResolutionProcessingBlocked) {
-        sharpnessEffect.amount = if (processingAllowed && !highResolutionProcessingBlocked) imageSharpness / 100f else 0f
-        DiagnosticsLogger.record("IMAGE_SHARPNESS", "amount=$imageSharpness; unsharpMask=${processingAllowed && !highResolutionProcessingBlocked && imageSharpness > 0f}; resolutionBlocked=$highResolutionProcessingBlocked; hdrBypass=insideEffect")
     }
     LaunchedEffect(player) {
         while (true) {
@@ -714,6 +705,34 @@ private fun CinemaPlayer(
                 val transfer = video?.colorInfo?.colorTransfer
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
                 val colorInfo = video?.colorInfo
+                val standard = preflightColorStandard.takeIf {
+                    it == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL ||
+                        it == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC ||
+                        it == android.media.MediaFormat.COLOR_STANDARD_BT709 ||
+                        it == android.media.MediaFormat.COLOR_STANDARD_BT2020
+                } ?: colorInfo?.colorSpace ?: -1
+                val colorStandardLabel = when {
+                    standard == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC -> "BT.601 NTSC"
+                    standard == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL -> "BT.601 PAL"
+                    standard == C.COLOR_SPACE_BT601 -> "BT.601"
+                    standard == C.COLOR_SPACE_BT709 -> "BT.709"
+                    standard == C.COLOR_SPACE_BT2020 -> "BT.2020"
+                    else -> "Não identificado"
+                }
+                val range = colorInfo?.colorRange ?: preflightColorRange
+                val colorRangeLabel = when (range) {
+                    C.COLOR_RANGE_LIMITED -> "limitada (vídeo)"
+                    C.COLOR_RANGE_FULL -> "completa (PC)"
+                    else -> "não identificada"
+                }
+                val colorTransferValue = transfer ?: preflightColorTransfer
+                val colorTransferLabel = when (colorTransferValue) {
+                    C.COLOR_TRANSFER_SDR -> "SDR"
+                    C.COLOR_TRANSFER_ST2084 -> "PQ / HDR10"
+                    C.COLOR_TRANSFER_HLG -> "HLG"
+                    else -> "não identificado"
+                }
+                val colorDescription = "Cor: $colorStandardLabel • faixa $colorRangeLabel • $colorTransferLabel"
                 val sourceHdr = when {
                     codec.startsWith("dvhe") || codec.startsWith("dvh1") -> {
                         val profile = Regex("\\.(\\d{2})").find(codec)?.groupValues?.getOrNull(1)
@@ -748,15 +767,28 @@ private fun CinemaPlayer(
                 val width = video?.width ?: 0
                 val height = video?.height ?: 0
                 val filterResolutionAllowed = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
-                val sdrMetadataConfirmed = transfer == C.COLOR_TRANSFER_SDR &&
-                    !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
+                val containerTransferConfirmsSdr = preflightColorTransfer == C.COLOR_TRANSFER_SDR
+                // Some Android demuxers omit colorInfo for ordinary AVC/SDR files.
+                // Permit that narrow fallback only when neither stream nor container
+                // reports HDR, and never infer SDR for HEVC/Dolby Vision.
+                val mime = video?.sampleMimeType?.lowercase(java.util.Locale.US).orEmpty()
+                val streamExplicitlyHdr = transfer == C.COLOR_TRANSFER_ST2084 ||
+                    transfer == C.COLOR_TRANSFER_HLG ||
+                    codec.startsWith("dvhe") || codec.startsWith("dvh1") ||
+                    codec.contains("hdr10+") || codec.contains("smpte2094")
+                val containerExplicitlyHdr = preflightColorTransfer == C.COLOR_TRANSFER_ST2084 ||
+                    preflightColorTransfer == C.COLOR_TRANSFER_HLG
+                // Missing/UNSET transfer metadata is common on SDR AVC and HEVC.
+                // Treat it as SDR only when no stream/container HDR signal exists.
+                val metadataAllowsSdr = !streamExplicitlyHdr && !containerExplicitlyHdr
+                val sdrMetadataConfirmed = metadataAllowsSdr && !streamExplicitlyHdr && !containerExplicitlyHdr
                 processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; nonHdrTransferFallback=$metadataAllowsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
-                streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
+                streamInfo = videoText + "\n" + colorDescription + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
             }
@@ -1051,7 +1083,7 @@ private fun CinemaPlayer(
                 }
                 Text(buildDetailedMediaInfo(player, uri, mediaMimeType) + "\n\nFILTROS DE IMAGEM\n" +
                     "Estado: " + (if (processingAllowed && !hdrContent) "LIBERADOS • SDR até 1080p" else "BLOQUEADOS • HDR/metadados desconhecidos/resolução acima de 1080p") + "\n" +
-                    "Saturação: ${imageSaturation.toInt()}% • Contraste: ${signedPercent(imageContrast)} • Brilho: ${signedPercent(imageBrightness)} • Sombras: ${signedPercent(imageShadows)} • Nitidez/unsharp: ${imageSharpness.toInt()}%" +
+                    "Processamento de cor: original / sem filtros RGB" +
                     "\n\nBITRATE / MONITORAMENTO\n" + liveStatsText,
                     color = Color(0xFFE0E8F5), fontSize = 10.sp, lineHeight = 15.sp)
             }
@@ -1123,33 +1155,14 @@ private fun CinemaPlayer(
                     }
                     Text(
                         when {
-                            !resolutionPreflightComplete -> "Analisando resolução antes de iniciar o vídeo."
-                            !processingAllowed || highResolutionProcessingBlocked -> if (hdrContent) "Conteúdo HDR/Dolby Vision: reprodução original, sem filtros." else if (videoWidth <= 0 || videoHeight <= 0) "Resolução ou sinal de cor não identificado: filtros desligados por segurança." else "Filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision permanece intacto."
-                            else -> "Escolha manualmente a meta. A interpolação permanece desligada até você ativá-la."
+                            !resolutionPreflightComplete -> "Analisando o vídeo antes de liberar a interpolação."
+                            hdrContent -> "HDR/Dolby Vision: cores e reprodução originais, sem processamento de imagem."
+                            highResolutionProcessingBlocked -> "Interpolação indisponível acima de 1080p."
+                            !processingAllowed -> "Sinal SDR não confirmado; processamento permanece desligado por segurança."
+                            else -> "Somente interpolação opcional. O vídeo mantém as cores originais."
                         },
                         color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
                     )
-                    HorizontalDivider(color = Color(0x334D647E))
-                    Text("AJUSTES DE IMAGEM • SDR", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (!resolutionPreflightComplete) "Aguardando identificação da resolução."
-                        else if (hdrContent) "HDR/Dolby Vision detectado: todos os filtros e a interpolação estão desativados."
-                        else if (!processingAllowed) "Filtros disponíveis para SDR até 1920×1080; HDR e resoluções maiores permanecem intactos."
-                        else "Filtros disponíveis para SDR até 1920×1080. HDR/Dolby Vision permanece intocado.",
-                        color = Color(0xFF8DA6C2), fontSize = 8.sp, lineHeight = 11.sp
-                    )
-                    ImageAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSaturation = it }
-                    ImageAdjustmentSlider("Contraste", imageContrast, signedPercent(imageContrast), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageContrast = it }
-                    ImageAdjustmentSlider("Brilho", imageBrightness, signedPercent(imageBrightness), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageBrightness = it }
-                    ImageAdjustmentSlider("Sombras", imageShadows, signedPercent(imageShadows), -100f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageShadows = it }
-                    ImageAdjustmentSlider("Nitidez • Unsharp Mask", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { imageSharpness = it }
-                    TextButton(onClick = {
-                        imageSaturation = 100f
-                        imageContrast = 0f
-                        imageBrightness = 0f
-                        imageShadows = 0f
-                        imageSharpness = 0f
-                    }, enabled = processingAllowed && !highResolutionProcessingBlocked && !hdrContent) { Text("RESTAURAR IMAGEM ORIGINAL", color = Color(0xFF63E4F2), fontSize = 8.sp) }
                     HorizontalDivider(color = Color(0x334D647E))
                     Text("ÁUDIO • COMPATIBILIDADE", color = Color(0xFF63E4F2),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
