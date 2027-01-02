@@ -222,10 +222,18 @@ internal fun MpvDvdCinemaPlayer(
             return
         }
         val filters = mutableListOf<String>()
+        // Yadif send_frame deinterlaces flagged interlaced frames without
+        // doubling output cadence; progressive frames pass through.
+        if (isoMode || codec.contains("mpeg2", true)) {
+            filters += "yadif=mode=send_frame:parity=auto:deint=interlaced"
+        }
         if (upscaleFactor > 1) filters += "scale=iw*$upscaleFactor:ih*$upscaleFactor:flags=lanczos"
         if (noiseReduction > 0f) {
-            val amount = (noiseReduction / 20f).coerceIn(0.1f, 4f)
-            filters += "hqdn3d=$amount:$amount:${amount * 2f}:${amount * 2f}"
+            // Lightweight adaptive temporal denoising with restrained thresholds.
+            val amount = (noiseReduction / 100f).coerceIn(0.01f, 1f)
+            val low = 0.01f + amount * 0.05f
+            val high = 0.02f + amount * 0.10f
+            filters += "atadenoise=0a=$low:0b=$high:1a=$low:1b=$high"
         }
         if (deblocking && deblockingIntensity > 0f) {
             val strength = (deblockingIntensity / 100f).coerceIn(0.05f, 1f)
@@ -240,7 +248,7 @@ internal fun MpvDvdCinemaPlayer(
         if (imageSharpness > 0f) filters += "unsharp=5:5:${(imageSharpness / 50f).coerceIn(0.05f, 2f)}:5:5:0.0"
         val result = if (filters.isEmpty()) runCatching { mpv.command(arrayOf("vf", "clr", "")) }
             else runCatching { mpv.command(arrayOf("vf", "set", "lavfi=[${filters.joinToString(",")}]")) }
-        DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; denoise=$noiseReduction; deblock=$deblocking; saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; sharpness=$imageSharpness; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
+        DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; denoise=$noiseReduction; denoiser=atadenoise; deinterlacer=${if (isoMode || codec.contains("mpeg2", true)) "yadif_send_frame" else "not_needed"}; deblock=$deblocking; saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; sharpness=$imageSharpness; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
     }
 
     LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, noiseReduction, deblocking, deblockingIntensity, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
