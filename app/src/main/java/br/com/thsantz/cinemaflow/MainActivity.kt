@@ -428,6 +428,8 @@ private fun CinemaPlayer(
     var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
     var processingAllowed by remember(uri) { mutableStateOf(false) }
     var preflightColorTransfer by remember(uri) { mutableIntStateOf(-1) }
+    var preflightColorStandard by remember(uri) { mutableIntStateOf(-1) }
+    var preflightColorRange by remember(uri) { mutableIntStateOf(-1) }
     var hdrContent by remember(uri) { mutableStateOf(false) }
     var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(true) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
@@ -495,16 +497,24 @@ private fun CinemaPlayer(
                 val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                 // Container metadata can confirm SDR when Media3's decoder omits colorInfo.
                 val transfer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull() ?: -1
-                Triple(width, height, transfer)
+                val standard = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_STANDARD)?.toIntOrNull() ?: -1
+                } else -1
+                val range = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_RANGE)?.toIntOrNull() ?: -1
+                } else -1
+                intArrayOf(width, height, transfer, standard, range)
             } catch (_: Exception) {
-                Triple(0, 0, -1)
+                intArrayOf(0, 0, -1, -1, -1)
             } finally {
                 try { retriever.release() } catch (_: Exception) { }
             }
         }
-        val width = dimensions.first
-        val height = dimensions.second
-        preflightColorTransfer = dimensions.third
+        val width = dimensions[0]
+        val height = dimensions[1]
+        preflightColorTransfer = dimensions[2]
+        preflightColorStandard = dimensions[3]
+        preflightColorRange = dimensions[4]
         val longEdge = maxOf(width, height)
         val shortEdge = minOf(width, height)
         val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
@@ -518,7 +528,7 @@ private fun CinemaPlayer(
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; containerColorTransfer=$preflightColorTransfer; result=waiting_for_stream_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
+            "resolution=${width}x${height}; containerColorTransfer=$preflightColorTransfer; containerColorStandard=$preflightColorStandard; containerColorRange=$preflightColorRange; result=waiting_for_stream_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
         )
     }
 
@@ -719,6 +729,30 @@ private fun CinemaPlayer(
                 val transfer = video?.colorInfo?.colorTransfer
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
                 val colorInfo = video?.colorInfo
+                val standard = colorInfo?.colorSpace ?: preflightColorStandard
+                val colorStandardLabel = when (standard) {
+                    C.COLOR_SPACE_BT601 -> when (preflightColorStandard) {
+                        android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC -> "BT.601 NTSC"
+                        android.media.MediaFormat.COLOR_STANDARD_BT601_PAL -> "BT.601 PAL"
+                        else -> "BT.601"
+                    }
+                    C.COLOR_SPACE_BT709, android.media.MediaFormat.COLOR_STANDARD_BT709 -> "BT.709"
+                    C.COLOR_SPACE_BT2020, android.media.MediaFormat.COLOR_STANDARD_BT2020 -> "BT.2020"
+                    else -> "Não identificado"
+                }
+                val range = colorInfo?.colorRange ?: preflightColorRange
+                val colorRangeLabel = when (range) {
+                    C.COLOR_RANGE_LIMITED, android.media.MediaFormat.COLOR_RANGE_LIMITED -> "limitada (vídeo)"
+                    C.COLOR_RANGE_FULL, android.media.MediaFormat.COLOR_RANGE_FULL -> "completa (PC)"
+                    else -> "não identificada"
+                }
+                val colorTransferLabel = when (transfer ?: preflightColorTransfer) {
+                    C.COLOR_TRANSFER_SDR, android.media.MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "SDR"
+                    C.COLOR_TRANSFER_ST2084, android.media.MediaFormat.COLOR_TRANSFER_ST2084 -> "PQ / HDR10"
+                    C.COLOR_TRANSFER_HLG, android.media.MediaFormat.COLOR_TRANSFER_HLG -> "HLG"
+                    else -> "não identificado"
+                }
+                val colorDescription = "Cor: $colorStandardLabel • faixa $colorRangeLabel • $colorTransferLabel"
                 val sourceHdr = when {
                     codec.startsWith("dvhe") || codec.startsWith("dvh1") -> {
                         val profile = Regex("\\.(\\d{2})").find(codec)?.groupValues?.getOrNull(1)
@@ -774,7 +808,7 @@ private fun CinemaPlayer(
                     "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; nonHdrTransferFallback=$metadataAllowsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
-                streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
+                streamInfo = videoText + "\n" + colorDescription + "\n" + audioText + "\nSinal: " + sourceHdr +
                     " • Tela: " + deviceProfile.hdrFormats + "\nSaída: " + hdrDisplay.summary +
                     "\nFallback de decoder: ativado • HDR10+ dinâmico depende do decoder/tela"
             }
@@ -804,7 +838,7 @@ private fun CinemaPlayer(
                 }
                 DiagnosticsLogger.record(
                     "TRACKS",
-                    "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
+                    "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; colorStandardLabel=$colorStandardLabel; colorRangeLabel=$colorRangeLabel; colorTransferLabel=$colorTransferLabel; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
                 )
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
