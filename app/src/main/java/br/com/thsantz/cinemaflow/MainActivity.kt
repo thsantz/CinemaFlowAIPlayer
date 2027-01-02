@@ -427,6 +427,7 @@ private fun CinemaPlayer(
     var videoHeight by remember(uri) { mutableIntStateOf(0) }
     var resolutionPreflightComplete by remember(uri) { mutableStateOf(false) }
     var processingAllowed by remember(uri) { mutableStateOf(false) }
+    var preflightColorTransfer by remember(uri) { mutableIntStateOf(-1) }
     var hdrContent by remember(uri) { mutableStateOf(false) }
     var highResolutionProcessingBlocked by remember(uri) { mutableStateOf(true) }
     var interpolationEnabled by remember(uri) { mutableStateOf(false) }
@@ -492,7 +493,9 @@ private fun CinemaPlayer(
                 retriever.setDataSource(context, uri)
                 val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                width to height
+                // Container metadata can confirm SDR when Media3's decoder omits colorInfo.
+                val transfer = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull() ?: -1
+                Triple(width, height, transfer)
             } catch (_: Exception) {
                 0 to 0
             } finally {
@@ -501,6 +504,7 @@ private fun CinemaPlayer(
         }
         val width = dimensions.first
         val height = dimensions.second
+        preflightColorTransfer = dimensions.third
         val longEdge = maxOf(width, height)
         val shortEdge = minOf(width, height)
         val above1080p = width <= 0 || height <= 0 || longEdge > 1920 || shortEdge > 1080
@@ -514,7 +518,7 @@ private fun CinemaPlayer(
         resolutionPreflightComplete = true
         DiagnosticsLogger.record(
             "VIDEO_PROCESSING_PREFLIGHT",
-            "resolution=${width}x${height}; result=waiting_for_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
+            "resolution=${width}x${height}; containerColorTransfer=$preflightColorTransfer; result=waiting_for_stream_color_metadata; imageFiltersLimit=1080p; interpolationBlocked=$above1080p"
         )
     }
 
@@ -749,12 +753,13 @@ private fun CinemaPlayer(
                 val width = video?.width ?: 0
                 val height = video?.height ?: 0
                 val filterResolutionAllowed = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
-                val sdrMetadataConfirmed = transfer == C.COLOR_TRANSFER_SDR &&
+                val containerTransferConfirmsSdr = preflightColorTransfer == C.COLOR_TRANSFER_SDR
+                val sdrMetadataConfirmed = (transfer == C.COLOR_TRANSFER_SDR || containerTransferConfirmsSdr) &&
                     !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
                 processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
