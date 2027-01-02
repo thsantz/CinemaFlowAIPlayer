@@ -83,16 +83,9 @@ internal fun MpvDvdCinemaPlayer(
     var showImageSettings by remember { mutableStateOf(false) }
     var upscaleFactor by remember(uri) { mutableIntStateOf(1) }
     var upscaleFilter by remember(uri) { mutableStateOf("mitchell") }
-    var noiseReduction by remember(uri) { mutableFloatStateOf(0f) }
-    var deblocking by remember(uri) { mutableStateOf(false) }
-    var deblockingIntensity by remember(uri) { mutableFloatStateOf(50f) }
     var dvdInterpolationEnabled by remember(uri) { mutableStateOf(false) }
     var dvdInterpolationTargetFps by remember(uri) { mutableIntStateOf(90) }
     var dvdInterpolationMenu by remember { mutableStateOf(false) }
-    var imageSaturation by remember(uri) { mutableFloatStateOf(100f) }
-    var imageContrast by remember(uri) { mutableFloatStateOf(0f) }
-    var imageBrightness by remember(uri) { mutableFloatStateOf(0f) }
-    var imageSharpness by remember(uri) { mutableFloatStateOf(0f) }
     var dvdImageFiltersAllowed by remember(uri) { mutableStateOf(false) }
     var lastFpsDiagnosticAt by remember(uri) { mutableLongStateOf(0L) }
     var audioTracks by remember(uri) { mutableStateOf<List<MpvTrackInfo>>(emptyList()) }
@@ -212,8 +205,8 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
             appendLine("Bitrates atualizados a cada segundo pelo demuxer")
             appendLine("FILTROS DE IMAGEM: " + if (dvdImageFiltersAllowed) "CONFIGURÁVEIS • SDR até 1080p" else "BLOQUEADOS • HDR, metadados desconhecidos ou acima de 1080p")
-            appendLine("Upscale ${upscaleFilter.uppercase(Locale.ROOT)}: ${upscaleFactor}× • Redução de ruído: ${noiseReduction.toInt()}% • Deblocking: ${if (deblocking) "${deblockingIntensity.toInt()}%" else "desativado"}")
-            appendLine("Saturação: ${imageSaturation.toInt()}% • Contraste: ${signedDvdPercent(imageContrast)} • Brilho: ${signedDvdPercent(imageBrightness)} • Unsharp: ${imageSharpness.toInt()}%")
+            appendLine("Upscale ${upscaleFilter.uppercase(Locale.ROOT)}: ${upscaleFactor}×")
+            appendLine("Processamento de cor: original / sem filtros RGB")
             appendLine("Interpolação: ${if (dvdInterpolationEnabled) "solicitada • alvo ${dvdInterpolationTargetFps} FPS" else "desativada"}")
         }
     }
@@ -239,8 +232,8 @@ internal fun MpvDvdCinemaPlayer(
             return
         }
         val filters = mutableListOf<String>()
-        // Yadif send_frame deinterlaces flagged interlaced frames without
-        // doubling output cadence; progressive frames pass through.
+        // Explicit send_frame cadence: one output frame per input frame
+        // (NTSC MPEG-2 remains ~29.97 fps; never use send_field here).
         if (isoMode || codec.contains("mpeg2", true)) {
             filters += "yadif=mode=send_frame:parity=auto:deint=interlaced"
         }
@@ -249,34 +242,16 @@ internal fun MpvDvdCinemaPlayer(
                 "bilinear" -> "flags=bilinear"
                 "bicubic" -> "flags=bicubic"
                 "lanczos" -> "flags=lanczos"
-                else -> "flags=bicubic:param0=0.333:param1=0.333" // Mitchell-Netravali B=C=1/3
+                else -> "flags=bicubic:param0=0.333:param1=0.333"
             }
             filters += "scale=iw*$upscaleFactor:ih*$upscaleFactor:$scaler"
         }
-        if (noiseReduction > 0f) {
-            // Lightweight adaptive temporal denoising with restrained thresholds.
-            val amount = (noiseReduction / 100f).coerceIn(0.01f, 1f)
-            val low = 0.01f + amount * 0.05f
-            val high = 0.02f + amount * 0.10f
-            filters += "atadenoise=0a=$low:0b=$high:1a=$low:1b=$high"
-        }
-        if (deblocking && deblockingIntensity > 0f) {
-            val strength = (deblockingIntensity / 100f).coerceIn(0.05f, 1f)
-            filters += "deblock=filter=${if (strength >= 0.5f) "strong" else "weak"}:block=8:alpha=$strength:beta=$strength"
-        }
-        val contrast = (1f + imageContrast / 100f).coerceIn(0f, 2f)
-        val brightness = (imageBrightness / 100f).coerceIn(-1f, 1f)
-        val saturation = (imageSaturation / 100f).coerceIn(0f, 2f)
-        if (contrast != 1f || brightness != 0f || saturation != 1f) {
-            filters += "eq=contrast=$contrast:brightness=$brightness:saturation=$saturation"
-        }
-        if (imageSharpness > 0f) filters += "unsharp=5:5:${(imageSharpness / 50f).coerceIn(0.05f, 2f)}:5:5:0.0"
         val result = if (filters.isEmpty()) runCatching { mpv.command(arrayOf("vf", "clr", "")) }
             else runCatching { mpv.command(arrayOf("vf", "set", "lavfi=[${filters.joinToString(",")}]")) }
-        DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; scaler=$upscaleFilter; denoise=$noiseReduction; denoiser=atadenoise; deinterlacer=${if (isoMode || codec.contains("mpeg2", true)) "yadif_send_frame" else "not_needed"}; deblock=$deblocking; saturation=$imageSaturation; contrast=$imageContrast; brightness=$imageBrightness; sharpness=$imageSharpness; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
+        DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=${result.isSuccess}; upscale=${upscaleFactor}x; scaler=$upscaleFilter; deinterlacer=${if (isoMode || codec.contains("mpeg2", true)) "yadif_send_frame_29_97" else "not_needed"}; outputCadence=send_frame; filters=${filters.joinToString("|")}; error=${result.exceptionOrNull()?.message ?: "none"}")
     }
 
-    LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, upscaleFilter, noiseReduction, deblocking, deblockingIntensity, imageSaturation, imageContrast, imageBrightness, imageSharpness) {
+    LaunchedEffect(engine, loaded, dvdImageFiltersAllowed, upscaleFactor, upscaleFilter) {
         val mpv = engine
         if (loaded && mpv != null) {
             delay(180)
@@ -576,7 +551,9 @@ internal fun MpvDvdCinemaPlayer(
                         // This avoids a failing MediaCodec-copy/lavfi path on some Android GPUs.
                         // Native deinterlacing keeps the original cadence (NTSC ~29.97 / PAL 25).
                         mpv.setOptionString("hwdec", "no")
-                        mpv.setOptionString("deinterlace", "yes")
+                        // Disable MPV's automatic field-rate deinterlacing; the explicit
+                        // YADIF send_frame filter below preserves NTSC 29.97 fps.
+                        mpv.setOptionString("deinterlace", "no")
                         mpv.setOptionString("ao", "audiotrack,opensles")
                         mpv.setOptionString("keep-open", "yes")
                         mpv.setOptionString("cache", "yes")
@@ -1014,16 +991,6 @@ internal fun MpvDvdCinemaPlayer(
                         FilterChoice(label, upscaleFilter == key, enabled = dvdImageFiltersAllowed) { upscaleFilter = key }
                     }
                 }
-                DvdAdjustmentSlider("Redução de ruído • ATADENOISE", noiseReduction, "${noiseReduction.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { noiseReduction = it }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = deblocking, onCheckedChange = { deblocking = it }, enabled = dvdImageFiltersAllowed, modifier = Modifier.size(32.dp))
-                    Text("Deblocking MPEG", color = Color.White, fontSize = 9.sp)
-                }
-                DvdAdjustmentSlider("Intensidade de deblocking", deblockingIntensity, "${deblockingIntensity.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed && deblocking) { deblockingIntensity = it }
-                DvdAdjustmentSlider("Saturação", imageSaturation, "${imageSaturation.toInt()}%", 0f..200f, enabled = dvdImageFiltersAllowed) { imageSaturation = it }
-                DvdAdjustmentSlider("Contraste", imageContrast, signedDvdPercent(imageContrast), -100f..100f, enabled = dvdImageFiltersAllowed) { imageContrast = it }
-                DvdAdjustmentSlider("Brilho", imageBrightness, signedDvdPercent(imageBrightness), -100f..100f, enabled = dvdImageFiltersAllowed) { imageBrightness = it }
-                DvdAdjustmentSlider("Nitidez • Unsharp", imageSharpness, "${imageSharpness.toInt()}%", 0f..100f, enabled = dvdImageFiltersAllowed) { imageSharpness = it }
                 Text("INTERPOLAÇÃO DE QUADROS • DVD/ISO", color = Color(0xFF63E4F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = dvdInterpolationEnabled, onCheckedChange = { dvdInterpolationEnabled = it }, enabled = dvdImageFiltersAllowed, modifier = Modifier.size(32.dp))
@@ -1037,8 +1004,7 @@ internal fun MpvDvdCinemaPlayer(
                 }
                 Text("MPV usa sincronização com a tela e reamostragem temporal; a cadência real depende da taxa de atualização disponível no aparelho.", color = Color(0xFF9BAAC2), fontSize = 8.sp, lineHeight = 11.sp)
                 TextButton(onClick = {
-                    upscaleFactor = 1; upscaleFilter = "mitchell"; noiseReduction = 0f; deblocking = false; deblockingIntensity = 50f
-                    imageSaturation = 100f; imageContrast = 0f; imageBrightness = 0f; imageSharpness = 0f
+                    upscaleFactor = 1; upscaleFilter = "mitchell"
                     dvdInterpolationEnabled = false; dvdInterpolationTargetFps = 90
                 }) { Text("RESTAURAR PADRÕES", color = Color(0xFF63E4F2), fontSize = 8.sp) }
             }
