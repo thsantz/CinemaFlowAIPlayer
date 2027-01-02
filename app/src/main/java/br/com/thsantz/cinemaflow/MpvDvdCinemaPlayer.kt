@@ -204,7 +204,7 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("FAIXAS")
             appendLine("Áudio: ${audioTracks.size} • Legendas: ${subtitleTracks.size}")
             appendLine("Bitrates atualizados a cada segundo pelo demuxer")
-            appendLine("FILTROS DE IMAGEM: " + if (dvdImageFiltersAllowed) "CONFIGURÁVEIS • SDR até 1080p" else "BLOQUEADOS • HDR, metadados desconhecidos ou acima de 1080p")
+            appendLine("UPSCALE/INTERPOLAÇÃO: " + if (dvdImageFiltersAllowed) "DISPONÍVEIS • SDR até 1080p" else "BLOQUEADOS • HDR, metadados desconhecidos ou acima de 1080p")
             appendLine("Upscale ${upscaleFilter.uppercase(Locale.ROOT)}: ${upscaleFactor}×")
             appendLine("Processamento de cor: original / sem filtros RGB")
             appendLine("Interpolação: ${if (dvdInterpolationEnabled) "solicitada • alvo ${dvdInterpolationTargetFps} FPS" else "desativada"}")
@@ -545,11 +545,9 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.setOptionString("disc-menu", "yes")
                         mpv.setOptionString("gpu-context", "android")
                         mpv.setOptionString("opengl-es", "yes")
-                        // GPU-native MPV post-processing; keep every optional effect OFF by default.
-                        // Diagnose black DVD video: force software MPEG-2 decode and use
-                        // mpv's native deinterlace switch instead of the lavfi vf chain.
-                        // This avoids a failing MediaCodec-copy/lavfi path on some Android GPUs.
-                        // Native deinterlacing keeps the original cadence (NTSC ~29.97 / PAL 25).
+                        // Force software MPEG-2 decode. Deinterlacing is handled only by
+                        // the explicit YADIF send_frame filter, preserving NTSC 29.97
+                        // and PAL 25 fps without field-rate doubling.
                         mpv.setOptionString("hwdec", "no")
                         // Disable MPV's automatic field-rate deinterlacing; the explicit
                         // YADIF send_frame filter below preserves NTSC 29.97 fps.
@@ -603,7 +601,7 @@ internal fun MpvDvdCinemaPlayer(
                         mpv.command(arrayOf("loadfile", input))
                         DiagnosticsLogger.record("MPV_BOOT_STEP", "step=loadfile_command_sent")
                         status = if (isoMode) "Abrindo título principal do DVD…" else "Abrindo VOB…"
-                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd") + "; hwdec=no; nativeDeinterlace=bwdif; deinterlaceOption=yes; optionalFilters=off")
+                        DiagnosticsLogger.record("MPV_DVD_OPEN", "iso=" + isoMode + "; input=" + input + "; dvdDevice=" + (if (isoMode) path else "n/a") + "; source=" + (if (isoMode) "staged-iso-path" else "saf-fd") + "; hwdec=no; nativeDeinterlace=off; yadif=send_frame")
                     } catch (t: Throwable) {
                         DiagnosticsLogger.record("MPV_DVD_INIT_ERROR", t.stackTraceToString())
                         onError("Falha ao iniciar mpv: " + (t.message ?: t.javaClass.simpleName))
