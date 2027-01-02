@@ -729,7 +729,12 @@ private fun CinemaPlayer(
                 val transfer = video?.colorInfo?.colorTransfer
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
                 val colorInfo = video?.colorInfo
-                val standard = colorInfo?.colorSpace ?: preflightColorStandard
+                val standard = preflightColorStandard.takeIf {
+                    it == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL ||
+                        it == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC ||
+                        it == android.media.MediaFormat.COLOR_STANDARD_BT709 ||
+                        it == android.media.MediaFormat.COLOR_STANDARD_BT2020
+                } ?: colorInfo?.colorSpace ?: -1
                 val colorStandardLabel = when {
                     standard == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC -> "BT.601 NTSC"
                     standard == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL -> "BT.601 PAL"
