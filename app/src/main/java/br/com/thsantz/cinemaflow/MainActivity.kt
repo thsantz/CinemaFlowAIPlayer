@@ -758,7 +758,7 @@ private fun CinemaPlayer(
                 // Permit that narrow fallback only when neither stream nor container
                 // reports HDR, and never infer SDR for HEVC/Dolby Vision.
                 val mime = video?.sampleMimeType?.lowercase(java.util.Locale.US).orEmpty()
-                val knownSdrCodecWithoutTransfer = transfer == null &&
+                val knownSdrCodecWithoutTransfer = (transfer == null || transfer == C.COLOR_TRANSFER_UNSET) &&
                     (codec.startsWith("avc1") || codec.startsWith("avc3") ||
                         mime == MimeTypes.VIDEO_H264 || codec.contains("mpeg2") ||
                         mime == MimeTypes.VIDEO_MPEG2)
