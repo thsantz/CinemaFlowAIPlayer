@@ -758,17 +758,23 @@ private fun CinemaPlayer(
                 // Permit that narrow fallback only when neither stream nor container
                 // reports HDR, and never infer SDR for HEVC/Dolby Vision.
                 val mime = video?.sampleMimeType?.lowercase(java.util.Locale.US).orEmpty()
-                val knownSdrCodecWithoutTransfer = (transfer == null || transfer == C.COLOR_TRANSFER_UNSET) &&
-                    (codec.startsWith("avc1") || codec.startsWith("avc3") ||
-                        mime == MimeTypes.VIDEO_H264 || codec.contains("mpeg2") ||
-                        mime == MimeTypes.VIDEO_MPEG2)
-                val sdrMetadataConfirmed = (transfer == C.COLOR_TRANSFER_SDR ||
-                    containerTransferConfirmsSdr || knownSdrCodecWithoutTransfer) &&
-                    !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
+                val streamExplicitlyHdr = transfer == C.COLOR_TRANSFER_ST2084 ||
+                    transfer == C.COLOR_TRANSFER_HLG ||
+                    codec.startsWith("dvhe") || codec.startsWith("dvh1") ||
+                    codec.contains("hdr10+") || codec.contains("smpte2094")
+                val containerExplicitlyHdr = preflightColorTransfer == C.COLOR_TRANSFER_ST2084 ||
+                    preflightColorTransfer == C.COLOR_TRANSFER_HLG
+                // Missing/UNSET transfer metadata is common on SDR AVC and HEVC.
+                // Treat it as SDR only when no stream/container HDR signal exists.
+                val metadataAllowsSdr = transfer == C.COLOR_TRANSFER_SDR ||
+                    containerTransferConfirmsSdr ||
+                    ((transfer == null || transfer == C.COLOR_TRANSFER_UNSET) &&
+                        !streamExplicitlyHdr && !containerExplicitlyHdr)
+                val sdrMetadataConfirmed = metadataAllowsSdr && !streamExplicitlyHdr && !containerExplicitlyHdr
                 processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; codecFallback=$knownSdrCodecWithoutTransfer; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; missingTransferFallback=$metadataAllowsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
