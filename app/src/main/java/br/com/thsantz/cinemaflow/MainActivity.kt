@@ -754,12 +754,21 @@ private fun CinemaPlayer(
                 val height = video?.height ?: 0
                 val filterResolutionAllowed = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
                 val containerTransferConfirmsSdr = preflightColorTransfer == C.COLOR_TRANSFER_SDR
-                val sdrMetadataConfirmed = (transfer == C.COLOR_TRANSFER_SDR || containerTransferConfirmsSdr) &&
+                // Some Android demuxers omit colorInfo for ordinary AVC/SDR files.
+                // Permit that narrow fallback only when neither stream nor container
+                // reports HDR, and never infer SDR for HEVC/Dolby Vision.
+                val mime = video?.sampleMimeType?.lowercase(java.util.Locale.US).orEmpty()
+                val knownSdrCodecWithoutTransfer = transfer == null &&
+                    (codec.startsWith("avc1") || codec.startsWith("avc3") ||
+                        mime == MimeTypes.VIDEO_H264 || codec.contains("mpeg2") ||
+                        mime == MimeTypes.VIDEO_MPEG2)
+                val sdrMetadataConfirmed = (transfer == C.COLOR_TRANSFER_SDR ||
+                    containerTransferConfirmsSdr || knownSdrCodecWithoutTransfer) &&
                     !codec.startsWith("dvhe") && !codec.startsWith("dvh1")
                 processingAllowed = filterResolutionAllowed && !hdrContent && sdrMetadataConfirmed
                 DiagnosticsLogger.record(
                     "IMAGE_FILTER_POLICY",
-                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
+                    "allowed=$processingAllowed; resolution=${width}x${height}; limit=1080p; hdr=$hdrContent; media3Transfer=$transfer; containerTransfer=$preflightColorTransfer; containerSdrConfirmed=$containerTransferConfirmsSdr; codecFallback=$knownSdrCodecWithoutTransfer; sdrMetadataConfirmed=$sdrMetadataConfirmed; reason=${if (hdrContent) "HDR" else if (!filterResolutionAllowed) "above_1080p_or_unknown" else if (!sdrMetadataConfirmed) "color_metadata_unconfirmed" else "SDR_within_1080p"}"
                 )
                 DiagnosticsLogger.record("HDR_PROCESSING_POLICY", "hdrContent=$hdrContent; imageFilters=disabled_for_HDR; interpolation=disabled_for_HDR; signal=$sourceHdr")
                 streamInfo = videoText + "\n" + audioText + "\nSinal: " + sourceHdr +
