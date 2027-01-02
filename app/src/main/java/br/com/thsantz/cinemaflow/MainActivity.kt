@@ -730,26 +730,25 @@ private fun CinemaPlayer(
                 val codec = video?.codecs?.lowercase(java.util.Locale.US).orEmpty()
                 val colorInfo = video?.colorInfo
                 val standard = colorInfo?.colorSpace ?: preflightColorStandard
-                val colorStandardLabel = when (standard) {
-                    C.COLOR_SPACE_BT601 -> when (preflightColorStandard) {
-                        android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC -> "BT.601 NTSC"
-                        android.media.MediaFormat.COLOR_STANDARD_BT601_PAL -> "BT.601 PAL"
-                        else -> "BT.601"
-                    }
-                    C.COLOR_SPACE_BT709, android.media.MediaFormat.COLOR_STANDARD_BT709 -> "BT.709"
-                    C.COLOR_SPACE_BT2020, android.media.MediaFormat.COLOR_STANDARD_BT2020 -> "BT.2020"
+                val colorStandardLabel = when {
+                    standard == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC -> "BT.601 NTSC"
+                    standard == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL -> "BT.601 PAL"
+                    standard == C.COLOR_SPACE_BT601 -> "BT.601"
+                    standard == C.COLOR_SPACE_BT709 -> "BT.709"
+                    standard == C.COLOR_SPACE_BT2020 -> "BT.2020"
                     else -> "Não identificado"
                 }
                 val range = colorInfo?.colorRange ?: preflightColorRange
                 val colorRangeLabel = when (range) {
-                    C.COLOR_RANGE_LIMITED, android.media.MediaFormat.COLOR_RANGE_LIMITED -> "limitada (vídeo)"
-                    C.COLOR_RANGE_FULL, android.media.MediaFormat.COLOR_RANGE_FULL -> "completa (PC)"
+                    C.COLOR_RANGE_LIMITED -> "limitada (vídeo)"
+                    C.COLOR_RANGE_FULL -> "completa (PC)"
                     else -> "não identificada"
                 }
-                val colorTransferLabel = when (transfer ?: preflightColorTransfer) {
-                    C.COLOR_TRANSFER_SDR, android.media.MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "SDR"
-                    C.COLOR_TRANSFER_ST2084, android.media.MediaFormat.COLOR_TRANSFER_ST2084 -> "PQ / HDR10"
-                    C.COLOR_TRANSFER_HLG, android.media.MediaFormat.COLOR_TRANSFER_HLG -> "HLG"
+                val colorTransferValue = transfer ?: preflightColorTransfer
+                val colorTransferLabel = when (colorTransferValue) {
+                    C.COLOR_TRANSFER_SDR -> "SDR"
+                    C.COLOR_TRANSFER_ST2084 -> "PQ / HDR10"
+                    C.COLOR_TRANSFER_HLG -> "HLG"
                     else -> "não identificado"
                 }
                 val colorDescription = "Cor: $colorStandardLabel • faixa $colorRangeLabel • $colorTransferLabel"
@@ -838,7 +837,7 @@ private fun CinemaPlayer(
                 }
                 DiagnosticsLogger.record(
                     "TRACKS",
-                    "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; colorStandardLabel=$colorStandardLabel; colorRangeLabel=$colorRangeLabel; colorTransferLabel=$colorTransferLabel; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
+                    "groups=${tracks.groups.size}; video=${player.videoFormat?.sampleMimeType} ${player.videoFormat?.width}x${player.videoFormat?.height}; codecs=${player.videoFormat?.codecs}; colorSpace=${player.videoFormat?.colorInfo?.colorSpace}; colorRange=${player.videoFormat?.colorInfo?.colorRange}; colorTransfer=${player.videoFormat?.colorInfo?.colorTransfer}; audio=${player.audioFormat?.sampleMimeType}; details=$trackDetails"
                 )
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
