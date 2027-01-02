@@ -142,10 +142,10 @@ internal fun MpvDvdCinemaPlayer(
         val containerFps = mpv.getPropertyDouble("container-fps")
         val fps = (vfFps ?: containerFps)?.let { String.format(Locale.ROOT, "%.3f", it) } ?: "não identificado"
         val codec = prop("video-codec") ?: "não identificado"
-        val transfer = prop("video-params/transfer") ?: "não identificada"
+        val gamma = prop("video-params/gamma") ?: "não identificada"
         val primaries = prop("video-params/primaries") ?: "não identificado"
         val matrix = prop("video-params/colormatrix") ?: "não identificada"
-        val levels = prop("video-params/levels") ?: "não identificada"
+        val levels = prop("video-params/colorlevels") ?: "não identificada"
         val pixelFormat = prop("video-params/pixelformat") ?: "não identificado"
         val matrixLabel = when (matrix.lowercase(Locale.ROOT)) {
             "bt.601", "smpte170m", "smpte-170m", "bt470bg" -> "BT.601"
@@ -172,20 +172,20 @@ internal fun MpvDvdCinemaPlayer(
         val dvdTitleCount = mpv.getPropertyInt("editions") ?: 0
         val discTitle = prop("media-title") ?: prop("filename") ?: if (isoMode) "DVD ISO" else "Arquivo VOB"
         val hdr = when {
-            transfer.contains("pq", true) || transfer.contains("2084", true) -> "HDR10/PQ"
-            transfer.contains("hlg", true) -> "HLG"
+            gamma.contains("pq", true) || gamma.contains("2084", true) -> "HDR10/PQ"
+            gamma.contains("hlg", true) -> "HLG"
             else -> "SDR ou HDR não sinalizado"
         }
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
-        val hdrDetected = transfer.contains("pq", true) || transfer.contains("2084", true) ||
-            transfer.contains("hlg", true) || codec.startsWith("dvhe", true) || codec.startsWith("dvh1", true)
-        val knownSdrTransfer = listOf("bt.709", "bt709", "bt.1886", "bt1886", "bt.601", "bt601", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
-        // DVD-Video VOB/ISO is SDR by specification. Some MPEG-2 demuxers omit transfer metadata,
+        val hdrDetected = gamma.contains("pq", true) || gamma.contains("2084", true) ||
+            gamma.contains("hlg", true) || codec.startsWith("dvhe", true) || codec.startsWith("dvh1", true)
+        val knownSdrGamma = listOf("bt.709", "bt709", "bt.1886", "bt1886", "bt.601", "bt601", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { gamma.contains(it, true) }
+        // DVD-Video VOB/ISO is SDR by specification. Some MPEG-2 demuxers omit gamma metadata,
         // so allow this narrowly-scoped SD DVD fallback while keeping unknown modern streams blocked.
         val dvdSdrFallback = (isoMode || codec.contains("mpeg2", true)) &&
             width in 1..720 && height in 1..576 &&
-            (transfer.isBlank() || transfer.equals("unknown", true) || transfer.equals("não identificada", true))
-        dvdImageFiltersAllowed = lowResolution && (knownSdrTransfer || dvdSdrFallback) && !hdrDetected
+            (gamma.isBlank() || gamma.equals("unknown", true) || gamma.equals("não identificada", true))
+        dvdImageFiltersAllowed = lowResolution && (knownSdrGamma || dvdSdrFallback) && !hdrDetected
         videoInfoText = buildString {
             appendLine(if (isoMode) "DVD ISO / DISCO" else "VOB / ARQUIVO")
             appendLine("Título: $discTitle")
@@ -201,7 +201,7 @@ internal fun MpvDvdCinemaPlayer(
             appendLine("Pixel format: $pixelFormat")
             appendLine("Matriz: $matrixLabel • Faixa: $rangeLabel")
             appendLine("Primárias: $primaries")
-            appendLine("Transferência: $transfer • HDR: $hdr")
+            appendLine("Gamma/transferência: $gamma • HDR: $hdr")
             appendLine()
             appendLine("ÁUDIO ATIVO")
             appendLine("Codec: $audioCodec")
@@ -221,21 +221,21 @@ internal fun MpvDvdCinemaPlayer(
     fun applyDvdImageFilters(mpv: MPVLib) {
         val width = mpv.getPropertyInt("video-params/w") ?: 0
         val height = mpv.getPropertyInt("video-params/h") ?: 0
-        val transfer = mpv.getPropertyString("video-params/transfer").orEmpty()
+        val gamma = mpv.getPropertyString("video-params/gamma").orEmpty()
         val codec = mpv.getPropertyString("video-codec").orEmpty()
-        val hdr = transfer.contains("pq", true) || transfer.contains("2084", true) || transfer.contains("hlg", true) ||
+        val hdr = gamma.contains("pq", true) || gamma.contains("2084", true) || gamma.contains("hlg", true) ||
             codec.startsWith("dvhe", true) || codec.startsWith("dvh1", true)
         val lowResolution = width > 0 && height > 0 && maxOf(width, height) <= 1920 && minOf(width, height) <= 1080
-        val knownSdr = listOf("bt.709", "bt709", "bt.1886", "bt1886", "bt.601", "bt601", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { transfer.contains(it, true) }
-        // DVD-Video VOB/ISO is SDR; tolerate absent transfer metadata only for SD MPEG-2/DVD sources.
+        val knownSdrGamma = listOf("bt.709", "bt709", "bt.1886", "bt1886", "bt.601", "bt601", "smpte170m", "smpte-170m", "bt.470bg", "gamma2.2", "gamma22", "gamma2.8", "gamma28", "smpte240m", "iec61966-2-1", "bt.2020-10", "bt2020-10").any { gamma.contains(it, true) }
+        // DVD-Video VOB/ISO is SDR; tolerate absent gamma metadata only for SD MPEG-2/DVD sources.
         val dvdSdrFallback = (isoMode || codec.contains("mpeg2", true)) &&
             width in 1..720 && height in 1..576 &&
-            (transfer.isBlank() || transfer.equals("unknown", true))
-        dvdImageFiltersAllowed = lowResolution && (knownSdr || dvdSdrFallback) && !hdr &&
+            (gamma.isBlank() || gamma.equals("unknown", true))
+        dvdImageFiltersAllowed = lowResolution && (knownSdrGamma || dvdSdrFallback) && !hdr &&
             codec.isNotBlank() && !codec.startsWith("dvhe", true) && !codec.startsWith("dvh1", true)
         if (!dvdImageFiltersAllowed) {
             runCatching { mpv.command(arrayOf("vf", "clr", "")) }
-            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; transfer=$transfer; limit=1080p")
+            DiagnosticsLogger.record("DVD_IMAGE_FILTERS", "applied=false; reason=${if (hdr) "HDR" else if (!lowResolution) "not_low_resolution_or_unknown" else "color_metadata_not_confirmed"}; resolution=${width}x$height; gamma=$gamma; limit=1080p")
             return
         }
         val filters = mutableListOf<String>()
